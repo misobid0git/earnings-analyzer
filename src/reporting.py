@@ -1,5 +1,403 @@
-"""Графики CAR по группам, таблицы, карточки кейсов (этап 3)."""
+"""Отчёт этапа 3: таблицы, графики CAR по группам, карточки кейсов (ТЗ 4.3, RQ1–RQ5).
+
+* `analysis_table` — одна строка на событие: характеристики отчёта + CAR основной модели;
+* `explain` — короткое объяснение по правилам из чисел (без языковой модели, проверяется тестом);
+* `case_card` — карточка события в Markdown;
+* `plot_car_by_group`, `plot_surp_vs_car` — графики в output/figures/;
+* `build_report` — output/report.md.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .config import Config
+
+log = logging.getLogger(__name__)
+
+GROUP_NAMES = {"low": "хуже ожиданий (нижняя треть)", "mid": "в рамках (средняя треть)",
+               "high": "лучше ожиданий (верхняя треть)", "high_minus_low": "верхняя − нижняя",
+               "beat": "EPS выше консенсуса", "meet": "EPS = консенсус", "miss": "EPS ниже консенсуса",
+               "beat_minus_miss": "beat − miss"}
+WINDOW_NAMES = {"main": "[0; +1]", "event_main": "[0; +1]", "event_wide": "[−1; +1]",
+                "pre_event": "[−5; −2]", "drift": "[+2; +20]"}
 
 
-def build_report(*args, **kwargs):  # pragma: no cover - этап 3
-    raise NotImplementedError("Этап 3: reporting.build_report")
+# --------------------------------------------------------------------------- таблица событий
+
+
+def analysis_table(features: pd.DataFrame, events: pd.DataFrame, car: pd.DataFrame,
+                   ar: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """Характеристики + CAR основной модели по окнам + доходность акции и рынка в основном окне.
+
+    Только события со status == ok. Колонки car_<окно>, ret_main, mkt_main, cluster, quarter.
+    """
+    model = cfg.analysis["model"]
+    ok = events.loc[events["status"] == "ok", ["event_id", "report_time", "main_start", "main_end"]]
+    c = car[car["model"] == model].pivot(index="event_id", columns="window", values="car")
+    c.columns = [f"car_{w}" for w in c.columns]
+    d = features.merge(ok, on="event_id", how="inner").merge(c, left_on="event_id", right_index=True, how="left")
+    a = ar[ar["model"] == model].merge(ok[["event_id", "main_start", "main_end"]], on="event_id")
+    a = a[(a["rel_day"] >= a["main_start"]) & (a["rel_day"] <= a["main_end"])]
+    comp = a.groupby("event_id").agg(
+        ret_main=("ret", lambda s: float(np.prod(1 + s) - 1)),
+        mkt_main=("mkt_ret", lambda s: float(np.prod(1 + s) - 1)),
+        expected_main=("expected_ret", "sum"))
+    d = d.merge(comp, left_on="event_id", right_index=True, how="left")
+    d["car"] = d["car_main"]
+    d["cluster"] = d["report_date"].dt.to_period("W-SUN").astype(str)   # неделя пн–вс
+    d["quarter"] = d["report_date"].dt.to_period("Q").astype(str)
+    return d.sort_values(["ticker", "report_date"]).reset_index(drop=True)
+
+
+def group_table(table: pd.DataFrame, n_groups: int) -> pd.DataFrame:
+    """Длинная таблица групп: event_id, grouping, group."""
+    from .stats import surprise_groups
+
+    terc = surprise_groups(table["surprise"], n_groups)
+    g1 = pd.DataFrame({"event_id": table["event_id"], "grouping": "surprise_tercile", "group": terc})
+    g2 = pd.DataFrame({"event_id": table["event_id"], "grouping": "beat_miss", "group": table["beat_miss"]})
+    g2 = g2[g2["group"].isin(["beat", "meet", "miss"])]
+    return pd.concat([g1.dropna(subset=["group"]), g2], ignore_index=True)
+
+
+def paradox_events(table: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """«Парадоксальные» события (RQ5): прибыль выросла > порога г/г, а CAR основного окна < порога."""
+    a = cfg.analysis
+    m = (table["ni_growth"] > float(a["paradox_min_ni_growth"])) & (table["car"] < float(a["paradox_max_car"]))
+    return table[m].sort_values("car").reset_index(drop=True)
+
+
+def rq5_share(paradox: pd.DataFrame) -> dict:
+    """Доля «парадоксов», где есть негативный сюрприз или падение маржи (гипотеза RQ5)."""
+    n = len(paradox)
+    neg = paradox["surprise"] < 0
+    mdown = paradox["margin_change"] < 0
+    return {"n": n, "neg_surprise": int(neg.sum()), "margin_down": int(mdown.sum()),
+            "either": int((neg | mdown).sum()), "share_either": float((neg | mdown).mean()) if n else np.nan}
+
+
+# --------------------------------------------------------------------------- объяснение по правилам
+
+
+def _pct(x: float, digits: int = 1) -> str:
+    return f"{100 * x:+.{digits}f}%".replace("-", "−")
+
+
+def _pp(x: float) -> str:
+    return f"{100 * x:+.1f} п.п.".replace("-", "−")
+
+
+def explain(r) -> list[str]:
+    """Объяснение реакции по правилам из чисел. r — строка analysis_table (dict или Series).
+
+    Факты: рост прибыли и выручки, EPS против консенсуса, маржа, рынок и аномальная часть.
+    Вывод: что из чисел согласуется с направлением CAR; если ничего — честно сказать, что
+    модель реакцию не объясняет (прогноз компании, другие новости).
+    """
+    g = r.get
+    facts = []
+    if pd.notna(g("ni_growth")):
+        facts.append(f"прибыль {_pct(g('ni_growth'), 0)} г/г")
+    elif g("ni_growth_flag") == "small_base":
+        facts.append("рост прибыли не определён (база около нуля)")
+    if pd.notna(g("rev_growth")):
+        facts.append(f"выручка {_pct(g('rev_growth'), 0)} г/г")
+    if g("surprise_source") == "consensus":
+        d = g("eps_reported") - g("eps_estimated")
+        if d > 0:
+            facts.append(f"EPS выше консенсуса на {abs(g('eps_surprise_pct')):.1f}%")
+        elif d < 0:
+            facts.append(f"EPS ниже консенсуса на {abs(g('eps_surprise_pct')):.1f}%")
+        else:
+            facts.append("EPS совпал с консенсусом")
+    elif g("surprise_source") == "sue":
+        facts.append(f"консенсуса нет, SUE {_pct(g('sue'), 2)} цены")
+    if pd.notna(g("margin_change")):
+        facts.append(f"маржа {_pp(g('margin_change'))}")
+    lines = [", ".join(facts)] if facts else []
+
+    car = g("car")
+    if pd.isna(car):
+        return lines + ["CAR не посчитан"]
+    if pd.notna(g("mkt_main")) and pd.notna(g("ret_main")):
+        lines.append(f"акция {_pct(g('ret_main'))}, рынок {_pct(g('mkt_main'))}, аномальная часть (CAR) {_pct(car)}")
+
+    sign = np.sign(car)
+    why = []
+    s = g("surprise")
+    if pd.notna(s) and np.sign(s) == sign and s != 0:
+        why.append("сюрприз по EPS того же знака")
+    m = g("margin_change")
+    if pd.notna(m) and np.sign(m) == sign and m != 0:
+        why.append("маржа изменилась в ту же сторону")
+    ng = g("ni_growth")
+    if pd.notna(ng) and np.sign(ng) == sign and ng != 0:
+        why.append("прибыль изменилась в ту же сторону")
+    direction = "рост" if car > 0 else "падение"
+    if why:
+        lines.append(f"{direction.capitalize()} согласуется с данными: " + "; ".join(why) + ".")
+    else:
+        lines.append(f"Числа отчёта {direction} не объясняют: вероятно, прогноз компании (guidance) "
+                     "или другие новости — модель их не видит.")
+    return lines
+
+
+# --------------------------------------------------------------------------- карточка
+
+
+def _fmt_money(x: float) -> str:
+    if pd.isna(x):
+        return "—"
+    return f"{x / 1e9:,.2f} млрд $".replace(",", " ")
+
+
+def _fmt(x: float, f: str = "{:.2f}") -> str:
+    return "—" if pd.isna(x) else f.format(x).replace("-", "−")
+
+
+def case_card(r, ar_event: pd.DataFrame, note: str = "") -> str:
+    """Карточка события в Markdown (ТЗ 4.3). ar_event — AR этого события основной модели."""
+    g = r.get
+    lines = [f"# {g('ticker')}: отчёт {g('report_date'):%Y-%m-%d} ({g('report_time')})", ""]
+    lines += [f"День 0: {g('day0'):%Y-%m-%d}; основное окно [{g('main_start')}; +{g('main_end')}]; "
+              f"квартал до {g('period_end'):%Y-%m-%d}." if pd.notna(g("period_end")) else
+              f"День 0: {g('day0'):%Y-%m-%d}.", ""]
+    lines += ["## Коротко", ""] + [f"* {x}" for x in explain(r)]
+    if note:
+        lines += [f"* Пометка: {note}"]
+    lines += ["", "## Отчёт", "", "| Показатель | Квартал | Год назад | Изменение |", "|---|---|---|---|",
+              f"| Выручка ({g('rev_tag') or '—'}) | {_fmt_money(g('rev'))} | {_fmt_money(g('rev_prev'))} | "
+              f"{_fmt(g('rev_growth'), '{:+.1%}')} |",
+              f"| Чистая прибыль ({g('ni_tag') or '—'}) | {_fmt_money(g('ni'))} | {_fmt_money(g('ni_prev'))} | "
+              f"{_fmt(g('ni_growth'), '{:+.1%}')} |",
+              f"| Маржа (NI / выручка) | {_fmt(g('margin'), '{:.1%}')} | {_fmt(g('margin_prev'), '{:.1%}')} | "
+              f"{_fmt(100 * g('margin_change') if pd.notna(g('margin_change')) else np.nan, '{:+.1f} п.п.')} |",
+              f"| EPS | {_fmt(g('eps_reported'))} | {_fmt(g('eps_prev_year'))} | |",
+              "", "| Сюрприз | Значение |", "|---|---|",
+              f"| Консенсус EPS | {_fmt(g('eps_estimated'))} |",
+              f"| surprisePercentage источника | {_fmt(g('eps_surprise_pct'), '{:+.1f}%')} |",
+              f"| SURP = (EPS − консенсус) / P(−2) | {_fmt(g('surp'), '{:+.3%}')} |",
+              f"| SUE (сезонное случайное блуждание) | {_fmt(g('sue'), '{:+.3%}')} |",
+              f"| Цена P(−2) | {_fmt(g('price_m2'))} |",
+              f"| Мера в анализе | {g('surprise_source')} |"]
+    if g("consensus_excluded"):
+        lines += [f"| Консенсус исключён | {g('consensus_excluded')} |"]
+    lines += ["", "## Реакция цены (market model)", "",
+              "| Окно | CAR |", "|---|---|"]
+    for w in ("main", "event_wide", "pre_event", "drift"):
+        lines.append(f"| {w} {WINDOW_NAMES[w]} | {_fmt(g(f'car_{w}'), '{:+.2%}')} |")
+    if len(ar_event):
+        lines += ["", "| День | Дата | Акция | Рынок | Ожидаемая | AR |", "|---|---|---|---|---|---|"]
+        for a in ar_event[ar_event["rel_day"].between(-2, 5)].itertuples(index=False):
+            lines.append(f"| {a.rel_day:+d} | {a.date:%Y-%m-%d} | {_fmt(a.ret, '{:+.2%}')} | "
+                         f"{_fmt(a.mkt_ret, '{:+.2%}')} | {_fmt(a.expected_ret, '{:+.2%}')} | {_fmt(a.ar, '{:+.2%}')} |")
+    lines += ["", "Объяснение строится правилами из чисел (reporting.explain). Модель видит только EPS, "
+              "выручку и прибыль: прогноз компании, выручку против консенсуса и другие новости она не видит.", ""]
+    return "\n".join(lines)
+
+
+def write_cases(table: pd.DataFrame, ar: pd.DataFrame, event_ids, out_dir: Path, cfg: Config) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    notes = cfg.analysis.get("case_notes") or {}
+    model = cfg.analysis["model"]
+    paths = []
+    for eid in event_ids:
+        r = table[table["event_id"] == eid]
+        if r.empty:
+            raise KeyError(f"Событие {eid} не найдено среди событий в расчёте")
+        r = r.iloc[0]
+        a = ar[(ar["event_id"] == eid) & (ar["model"] == model)]
+        p = out_dir / f"{eid}.md"
+        p.write_text(case_card(r, a, notes.get(eid, "")), encoding="utf-8")
+        paths.append(p)
+    return paths
+
+
+# --------------------------------------------------------------------------- графики
+
+
+def _plt():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    return plt
+
+
+COLORS = {"low": "#c0392b", "mid": "#7f8c8d", "high": "#1f77b4"}
+
+
+def plot_car_by_group(paths: pd.DataFrame, model: str, out: Path) -> Path:
+    """Средний CAR по дням для трёх групп сюрприза с 95% интервалом."""
+    plt = _plt()
+    p = paths[(paths["grouping"] == "surprise_tercile") & (paths["model"] == model)]
+    fig, ax = plt.subplots(figsize=(8, 4.8))
+    for grp in ("high", "mid", "low"):
+        g = p[p["group"] == grp].sort_values("rel_day")
+        if g.empty:
+            continue
+        x, y, se = g["rel_day"], 100 * g["mean_car"], 100 * g["se"]
+        ax.plot(x, y, marker="o", ms=3, color=COLORS[grp], label=f"{GROUP_NAMES[grp]}, N = {int(g['n'].iloc[0])}")
+        ax.fill_between(x, y - 1.96 * se, y + 1.96 * se, color=COLORS[grp], alpha=0.12, lw=0)
+    ax.axhline(0, color="black", lw=0.8)
+    ax.axvline(-0.5, color="black", lw=0.8, ls=":")
+    ax.set_xlabel("Торговый день относительно дня 0")
+    ax.set_ylabel("Средний CAR с дня −5, %")
+    ax.set_title("Средний CAR по третям сюрприза EPS (market model, 95% ДИ)")
+    ax.legend(frameon=False, fontsize=9)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, metadata={"Software": None})
+    plt.close(fig)
+    return out
+
+
+def plot_surp_vs_car(table: pd.DataFrame, groups: pd.DataFrame, out: Path, winsor: tuple[float, float]) -> Path:
+    """Точечный график: сюрприз (% цены) против CAR[0;+1]; оси обрезаны по перцентилям винзоризации."""
+    from .stats import winsorize
+
+    plt = _plt()
+    d = table.dropna(subset=["surprise", "car"]).merge(
+        groups[groups["grouping"] == "surprise_tercile"][["event_id", "group"]], on="event_id", how="left")
+    x = 100 * winsorize(d["surprise"].to_numpy(), *winsor)
+    y = 100 * winsorize(d["car"].to_numpy(), *winsor)
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for grp in ("low", "mid", "high"):
+        m = (d["group"] == grp).to_numpy()
+        ax.scatter(x[m], y[m], s=14, alpha=0.6, color=COLORS[grp], label=GROUP_NAMES[grp])
+    if len(d) >= 3 and np.ptp(x) > 0:
+        b, a = np.polyfit(x, y, 1)
+        xs = np.linspace(x.min(), x.max(), 50)
+        ax.plot(xs, a + b * xs, color="black", lw=1.2, label=f"МНК: CAR = {a:.2f} + {b:.2f}·SURP")
+    ax.axhline(0, color="black", lw=0.6)
+    ax.axvline(0, color="black", lw=0.6)
+    ax.set_xlabel("Сюрприз EPS, % цены (винзоризовано 1/99%)")
+    ax.set_ylabel("CAR основного окна, % (винзоризовано 1/99%)")
+    ax.set_title(f"Сюрприз против реакции цены, N = {len(d)}")
+    ax.legend(frameon=False, fontsize=8)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, metadata={"Software": None})
+    plt.close(fig)
+    return out
+
+
+# --------------------------------------------------------------------------- report.md
+
+
+def _md_table(df: pd.DataFrame) -> str:
+    cols = list(df.columns)
+    out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for r in df.itertuples(index=False):
+        out.append("| " + " | ".join(str(v) for v in r) + " |")
+    return "\n".join(out)
+
+
+def _p(x: float) -> str:
+    return "—" if pd.isna(x) else ("<0.001" if x < 0.001 else f"{x:.3f}")
+
+
+def group_md(gt: pd.DataFrame, grouping: str, model: str, windows=("main", "drift")) -> str:
+    g = gt[(gt["grouping"] == grouping) & (gt["model"] == model) & gt["window"].isin(windows)]
+    g = g.assign(_w=g["window"].map({w: k for k, w in enumerate(windows)})).sort_values("_w", kind="mergesort")
+    rows = []
+    for r in g.itertuples(index=False):
+        rows.append({"окно": f"{r.window} {WINDOW_NAMES.get(r.window, '')}", "группа": GROUP_NAMES.get(r.group, r.group),
+                     "N": r.n, "ср. CAR, %": f"{100 * r.mean:+.2f}",
+                     "медиана, %": "—" if pd.isna(r.median) else f"{100 * r.median:+.2f}",
+                     "t": f"{r.t_stat:.2f}", "p(t)": _p(r.p_t),
+                     "доля > 0": "—" if pd.isna(r.share_pos) else f"{r.share_pos:.2f}",
+                     "p(знак)": _p(r.p_sign), "p(Уилк.)": _p(r.p_wilcoxon), "p(BMP)": _p(r.p_bmp)})
+    return _md_table(pd.DataFrame(rows))
+
+
+TERM_NAMES = {"const": "константа", "surprise": "SURP (b₁)", "rev_growth": "рост выручки (b₂)",
+              "ni_growth": "рост прибыли (b₃)", "margin_change": "изменение маржи (b₄)"}
+
+
+def regression_md(reg: pd.DataFrame) -> str:
+    if reg.empty:
+        return "Регрессия не посчитана: нет событий, у которых есть CAR, сюрприз и все показатели роста."
+    specs = list(dict.fromkeys(reg["spec"]))
+    terms = [t for t in ("surprise", "rev_growth", "ni_growth", "margin_change", "const") if t in set(reg["term"])]
+    stars = lambda p: "***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.1 else ""  # noqa: E731
+    rows = []
+    for t in terms:
+        row, row_t = {"": TERM_NAMES[t]}, {"": ""}
+        for s in specs:
+            x = reg[(reg["spec"] == s) & (reg["term"] == t)]
+            row[s] = "" if x.empty else f"{x['coef'].iloc[0]:.4f}{stars(x['p_value'].iloc[0])}"
+            row_t[s] = "" if x.empty else f"({x['t_stat'].iloc[0]:.2f})"
+        rows += [row, row_t]
+    for lab, col, f in (("N", "n", "{:d}"), ("кластеров (недель)", "n_clusters", "{:d}"),
+                        ("R²", "r2", "{:.3f}"), ("R² скорр.", "r2_adj", "{:.3f}")):
+        rows.append({"": lab, **{s: f.format(reg.loc[reg["spec"] == s, col].iloc[0]) for s in specs}})
+    return _md_table(pd.DataFrame(rows))
+
+
+def build_report(res: dict, cfg: Config, out_dir: Path) -> Path:
+    """output/report.md: выборка, группы, регрессия, RQ5 и список карточек."""
+    model = cfg.analysis["model"]
+    t, gt, reg, par = res["table"], res["group_tests"], res["regression"], res["paradox"]
+    ev = res["events"]
+    src = t["surprise_source"].value_counts().to_dict()
+    lines = ["# Earnings Analyzer — отчёт (этап 3)", "",
+             "Создан командой `python -m src.main report` со снимка `data/snapshot/`. Все числа ниже "
+             "пересчитываются этой командой; руками не правятся.", "",
+             "## Выборка", "",
+             f"* Событий всего: {len(ev)}, в расчёте (status = ok): {int((ev['status'] == 'ok').sum())}.",
+             f"* Мера сюрприза: консенсус Alpha Vantage / yfinance — {src.get('consensus', 0)}, "
+             f"SUE (нет годного консенсуса) — {src.get('sue', 0)}, нет ни того, ни другого — {src.get('none', 0)}.",
+             f"* Рост прибыли: посчитан у {int((t['ni_growth_flag'] == 'ok').sum())}, база около нуля — "
+             f"{int((t['ni_growth_flag'] == 'small_base').sum())}, нет квартала год назад в XBRL — "
+             f"{int((t['ni_growth_flag'] == 'missing').sum())}.",
+             f"* Основная модель: {model}; основное окно CAR [0; +1] (при неизвестном времени [−1; +1]).", "",
+             "## RQ1. CAR по третям сюрприза", "",
+             "Трети — по сюрпризу SURP = (EPS − консенсус) / P(−2) среди всех событий в расчёте "
+             "(без годного консенсуса — SUE). Компании чаще превышают консенсус, чем не дотягивают до него, "
+             f"поэтому нижняя треть — это не только промахи: EPS ниже консенсуса у "
+             f"{int((t['beat_miss'] == 'miss').sum())} событий из {len(t)}.", "",
+             group_md(gt, "surprise_tercile", model), "",
+             "![CAR по группам](figures/car_by_group.png)", "",
+             "## CAR по факту beat / miss (EPS выше / ниже консенсуса)", "",
+             group_md(gt, "beat_miss", model), "",
+             "## RQ2–RQ3. Регрессия CAR основного окна", "",
+             "CAR = a + b₁·SURP + b₂·рост выручки + b₃·рост прибыли + b₄·изменение маржи + FE квартала. "
+             "Одна выборка для всех спецификаций; переменные винзоризованы по 1/99%; ошибки кластеризованы "
+             "по календарной неделе даты отчёта. В скобках t-статистики; * p < 0.1, ** p < 0.05, *** p < 0.01. "
+             "Коэффициенты в долях: b₁ = 1 означает, что сюрприз в 1% цены сдвигает CAR на 1 п.п.", "",
+             regression_md(reg), "",
+             "![SURP против CAR](figures/surp_vs_car.png)", ""]
+    q = rq5_share(par)
+    a = cfg.analysis
+    lines += ["## RQ5. «Прибыль растёт, цена падает»", "",
+              f"Событий с ростом прибыли > {100 * float(a['paradox_min_ni_growth']):.0f}% г/г и CAR < "
+              f"{_pct(float(a['paradox_max_car']), 0).lstrip('+')}: {q['n']}. Из них негативный сюрприз EPS — {q['neg_surprise']}, "
+              f"падение маржи — {q['margin_down']}, хотя бы одно из двух — {q['either']}"
+              + (f" ({100 * q['share_either']:.0f}%)." if q["n"] else "."), ""]
+    if len(par):
+        rows = [{"событие": f"[{r.event_id}](cases/{r.event_id}.md)", "CAR, %": f"{100 * r.car:+.1f}",
+                 "прибыль г/г": f"{100 * r.ni_growth:+.0f}%",
+                 "сюрприз EPS": (f"{r.eps_surprise_pct:+.1f}%" if r.surprise_source == "consensus"
+                                 else f"нет консенсуса, SUE {100 * r.sue:+.2f}% цены" if r.surprise_source == "sue"
+                                 else "—"),
+                 "маржа, п.п.": "—" if pd.isna(r.margin_change) else f"{100 * r.margin_change:+.1f}"}
+                for r in par.itertuples(index=False)]
+        lines += [_md_table(pd.DataFrame(rows)), ""]
+    lines += ["## Что этот отчёт не показывает", "",
+              "* Связь, а не причинность. Прогноз компании (guidance), выручка против консенсуса и другие "
+              "новости дня в модели не учтены.",
+              "* Консенсус Alpha Vantage — скорректированный (non-GAAP) EPS; для некоторых компаний факт в "
+              "источнике — GAAP. Списки ручных исключений — config.yaml (`surprise.exclude_consensus`).",
+              "* Placebo, перестановочный тест и проверки устойчивости (market-adjusted, отраслевые ETF) — этап 4.", ""]
+    out = out_dir / "report.md"
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out

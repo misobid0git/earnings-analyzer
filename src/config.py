@@ -38,6 +38,9 @@ class Config:
     sources: dict
     events: dict
     paths: dict
+    features: dict = field(default_factory=dict)
+    surprise: dict = field(default_factory=dict)
+    analysis: dict = field(default_factory=dict)
     root: Path = field(default=ROOT)
 
     @property
@@ -94,6 +97,9 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
             sources=dict(raw["sources"]),
             events=dict(raw.get("events", {})),
             paths=dict(raw["paths"]),
+            features=dict(raw.get("features") or {}),
+            surprise=dict(raw.get("surprise") or {}),
+            analysis=dict(raw.get("analysis") or {}),
             root=Path(root),
         )
     except KeyError as e:
