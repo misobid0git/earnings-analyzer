@@ -5,6 +5,10 @@
   validate [--source S]    проверить данные (S = processed | snapshot) → data_quality_report.csv
   snapshot                 проверить и заморозить data/processed/ → data/snapshot/ (в git)
   check-av TICKER          показать, какие поля реально отдаёт Alpha Vantage EARNINGS
+
+Команды этапа 2:
+  event-study [--source S] день 0, market model, AR/CAR, тесты значимости → output/*.csv
+                           (S = snapshot по умолчанию | processed)
 """
 
 from __future__ import annotations
@@ -107,6 +111,46 @@ def cmd_check_av(cfg, args) -> int:
     return 0
 
 
+def run_event_study(tables: dict, cfg) -> dict:
+    """Проверка данных → события → AR/CAR → тесты. Без прохождения проверок расчёт не идёт."""
+    from .events import build_events
+    from .metrics import event_study
+    from .stats import car_tests
+    from .validate import assert_ok, run_all
+
+    assert_ok(run_all(tables, cfg))
+    events = build_events(tables["earnings"], tables["filings_8k"], tables["prices"], cfg)
+    res = event_study(events, tables["prices"], cfg)
+    res["car_tests"] = car_tests(res["car"], res["events"])
+    return res
+
+
+def cmd_event_study(cfg, args) -> int:
+    from .metrics import exclusion_summary
+    from .stats import format_tests
+    from .validate import DataValidationError
+
+    tables = _load_tables(cfg, args.source)
+    try:
+        res = run_event_study(tables, cfg)
+    except DataValidationError as e:
+        print(e, file=sys.stderr)
+        return 1
+    out = cfg.path("output")
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("events", "estimation", "abnormal_returns", "car", "car_tests"):
+        write_table(res[name], out / f"{name}.csv", name)
+    print("События:")
+    print(exclusion_summary(res["events"]).to_string(index=False))
+    conf = res["events"][res["events"]["time_check_8k"] == "conflict"]
+    if len(conf):
+        print(f"Время отчёта расходилось с 8-K: {len(conf)} ({', '.join(conf['event_id'])})")
+    print()
+    print(format_tests(res["car_tests"]))
+    print(f"\nТаблицы: {out}/events.csv, estimation.csv, abnormal_returns.csv, car.csv, car_tests.csv")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m src.main", description="Earnings Analyzer")
     p.add_argument("--config", default=str(ROOT / "config.yaml"))
@@ -128,6 +172,10 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check-av", help="какие поля отдаёт Alpha Vantage EARNINGS")
     c.add_argument("ticker")
     c.set_defaults(func=cmd_check_av)
+
+    es = sub.add_parser("event-study", help="день 0, AR/CAR и тесты значимости")
+    es.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
+    es.set_defaults(func=cmd_event_study)
     return p
 
 

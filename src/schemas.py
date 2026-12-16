@@ -60,6 +60,79 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "items": "str",
         "report_time": "str",
     },
+    # Таблица событий (этап 2, events.py): день 0 и статус события.
+    "events": {
+        "event_id": "str",             # TICKER_YYYY-MM-DD (дата отчёта)
+        "ticker": "str",
+        "fiscal_date_ending": "date",
+        "report_date": "date",
+        "report_time": "str",          # итоговое время после сверки с 8-K
+        "report_time_source": "str",   # alphavantage | yfinance | sec_8k | none
+        "time_check_8k": "str",        # match | conflict | no_8k | unknown
+        "day0": "date",                # первый торговый день, когда рынок мог отреагировать
+        "main_start": "int",           # основное окно события: [0;+1], при неизвестном времени [-1;+1]
+        "main_end": "int",
+        "status": "str",               # ok | excluded
+        "exclusion_reason": "str",     # пусто, если ok
+    },
+    # Оценка модели нормальной доходности на оценочном окне (этап 2, metrics.py).
+    "estimation": {
+        "event_id": "str",
+        "ticker": "str",
+        "model": "str",                # market_model | market_adjusted
+        "alpha": "float",
+        "beta": "float",
+        "sigma": "float",              # ст. отклонение остатков (market model: SSE/(T-2))
+        "n_obs": "int",
+        "r2": "float",
+        "est_first": "date",
+        "est_last": "date",
+        "mkt_mean": "float",           # средняя доходность рынка на оценочном окне
+        "mkt_ss": "float",             # сумма квадратов отклонений доходности рынка
+    },
+    # Аномальные доходности по дням (этап 2, metrics.py).
+    "abnormal_returns": {
+        "event_id": "str",
+        "ticker": "str",
+        "model": "str",
+        "rel_day": "int",              # торговый день относительно дня 0
+        "date": "date",
+        "ret": "float",
+        "mkt_ret": "float",
+        "expected_ret": "float",
+        "ar": "float",
+    },
+    # Накопленные аномальные доходности по окнам (этап 2, metrics.py).
+    "car": {
+        "event_id": "str",
+        "ticker": "str",
+        "model": "str",
+        "window": "str",               # имя окна из config.yaml (event_main, ...) или main
+        "start": "int",
+        "end": "int",
+        "car": "float",
+        "car_sd": "float",             # ст. отклонение ошибки прогноза CAR (для BMP)
+        "scar": "float",               # стандартизованный CAR = car / car_sd
+        "n_days": "int",               # дней с данными в окне
+    },
+    # Тесты значимости среднего CAR (этап 2, stats.py).
+    "car_tests": {
+        "model": "str",
+        "window": "str",
+        "start": "int",
+        "end": "int",
+        "n": "int",
+        "mean": "float",
+        "median": "float",
+        "sd": "float",
+        "t_stat": "float",
+        "p_t": "float",
+        "share_pos": "float",
+        "p_sign": "float",
+        "p_wilcoxon": "float",
+        "bmp_t": "float",
+        "p_bmp": "float",
+    },
     # Итог проверок данных.
     "data_quality_report": {
         "check": "str",

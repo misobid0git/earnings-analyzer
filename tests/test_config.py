@@ -59,3 +59,43 @@ def test_cik_override():
     cfg = parse_config(raw)
     assert cfg.cik_overrides == {"AAA": 34088}
     assert load_config().cik_overrides == {"XOM": 34088}
+
+
+# ---- этап 2: окна и правила событий
+
+
+def _raw(**windows):
+    raw = copy.deepcopy(SMALL_CONFIG)
+    raw["windows"].update(windows)
+    return raw
+
+
+@pytest.mark.parametrize("windows, msg", [
+    ({"event_main": [1, 0]}, "начало"),
+    ({"estimation": [-250, -1]}, "Оценочное окно"),
+    ({"min_estimation_obs": 2}, "min_estimation_obs"),
+    ({"main_if_time_unknown": "estimation"}, "main_if_time_unknown"),
+])
+def test_bad_windows_rejected(windows, msg):
+    with pytest.raises(ConfigError, match=msg):
+        parse_config(_raw(**windows))
+
+
+def test_required_prices_window_is_mandatory():
+    raw = _raw()
+    del raw["windows"]["required_prices"]
+    with pytest.raises(ConfigError, match="required_prices"):
+        parse_config(raw)
+
+
+def test_bad_conflict_rule_rejected():
+    raw = _raw()
+    raw["events"] = {"time_conflict_rule": "coin_flip"}
+    with pytest.raises(ConfigError, match="time_conflict_rule"):
+        parse_config(raw)
+
+
+def test_real_config_has_stage2_keys():
+    cfg = load_config()
+    assert cfg.windows["required_prices"] == [-1, 20]
+    assert cfg.events["time_conflict_rule"] == "sec_8k"

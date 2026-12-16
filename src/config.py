@@ -36,6 +36,7 @@ class Config:
     validation: dict
     report_time: dict
     sources: dict
+    events: dict
     paths: dict
     root: Path = field(default=ROOT)
 
@@ -91,6 +92,7 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
             validation=dict(raw["validation"]),
             report_time=dict(raw["report_time"]),
             sources=dict(raw["sources"]),
+            events=dict(raw.get("events", {})),
             paths=dict(raw["paths"]),
             root=Path(root),
         )
@@ -107,7 +109,34 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
         raise ConfigError("Период цен должен с запасом покрывать период событий")
     if not companies:
         raise ConfigError("Список companies пуст")
+    _check_windows(cfg.windows)
+    rule = cfg.events.get("time_conflict_rule", "sec_8k")
+    if rule not in ("sec_8k", "earnings_source"):
+        raise ConfigError(f"events.time_conflict_rule: {rule!r}, ожидалось sec_8k или earnings_source")
     return cfg
+
+
+EVENT_WINDOWS = ("event_main", "event_wide", "pre_event", "drift")
+
+
+def _check_windows(w: dict) -> None:
+    """Окна заданы парами [начало, конец] и не пересекаются с оценочным окном."""
+    for name in ("estimation", *EVENT_WINDOWS):
+        if name not in w:
+            raise ConfigError(f"windows.{name} не задано в config.yaml")
+        a, b = w[name]
+        if not int(a) <= int(b):
+            raise ConfigError(f"windows.{name}: начало {a} позже конца {b}")
+    if "required_prices" not in w:
+        raise ConfigError("windows.required_prices не задано в config.yaml (окно, где пропуск цены исключает событие)")
+    est_end = int(w["estimation"][1])
+    first_event_day = min(int(w[n][0]) for n in EVENT_WINDOWS)
+    if est_end >= first_event_day:
+        raise ConfigError("Оценочное окно должно заканчиваться раньше всех событийных окон")
+    if int(w.get("min_estimation_obs", 0)) < 3:
+        raise ConfigError("windows.min_estimation_obs должно быть не меньше 3")
+    if w.get("main_if_time_unknown", "event_wide") not in EVENT_WINDOWS:
+        raise ConfigError("windows.main_if_time_unknown должно быть именем одного из событийных окон")
 
 
 def load_dotenv(path: Path = ROOT / ".env") -> None:

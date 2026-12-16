@@ -11,8 +11,8 @@ Event study реакции акций США на квартальную отч�
 
 | Этап | Содержание | Статус |
 |---|---|---|
-| 1 | Каркас, конфиг, загрузка данных, проверки данных, тесты | **готов (v0.1)**, реальные данные ещё не скачаны |
-| 2 | День 0, market model, AR/CAR, тесты значимости, эталон в Excel | — |
+| 1 | Каркас, конфиг, загрузка данных, проверки данных, тесты | **готов (v0.1)**, снимок: 600 событий, 30 тикеров |
+| 2 | День 0, market model, AR/CAR, тесты значимости, эталон в Excel | **готов (v0.2)** |
 | 3 | Характеристики отчёта (SEC XBRL), регрессия CAR, отчёт и карточки | — |
 | 4 | Placebo, устойчивость, регрессионные тесты, документация | — |
 
@@ -61,6 +61,25 @@ python -m src.main validate --source snapshot          # проверить сн
 `snapshot` не создаёт снимок, если в данных есть ошибки уровня `error`: сначала
 надо разобраться с ними (см. `output/data_quality_report.csv`).
 
+## Запуск (этап 2): event study
+
+```bash
+python -m src.main event-study                       # со снимка data/snapshot/ (без интернета)
+python -m src.main event-study --source processed    # со свежей загрузки data/processed/
+```
+
+Сначала прогоняются проверки данных (при ошибках расчёт останавливается), затем:
+
+1. `events.py` — день 0 по времени отчёта (post-market → следующий торговый день),
+   сверка времени с 8-K, исключения;
+2. `metrics.py` — market model на окне [−250; −11] и market-adjusted, AR по дням [−5; +20],
+   CAR по окнам [0; +1], [−1; +1], [−5; −2], [+2; +20];
+3. `stats.py` — t-тест, тест знаков, Уилкоксон, BMP для среднего CAR.
+
+Результат — в `output/`: `events.csv` (день 0, статус и причина исключения),
+`estimation.csv` (α, β, σ), `abnormal_returns.csv`, `car.csv`, `car_tests.csv`.
+Как устроены эталонные примеры — [docs/reference_example.md](docs/reference_example.md).
+
 ## Откуда данные
 
 | Что | Основной источник | Резерв |
@@ -87,8 +106,13 @@ earnings-analyzer/
 │   ├── validate.py      # проверки качества данных
 │   ├── snapshot.py      # замороженный снимок с хешами SHA-256
 │   ├── main.py          # командная строка
-│   └── events.py, fundamentals.py, metrics.py, stats.py, reporting.py   # этапы 2–4
-├── tests/               # pytest; fixtures/ — синтетические ответы API
+│   ├── events.py        # день 0, сверка времени с 8-K, исключения (этап 2)
+│   ├── metrics.py       # market model, market-adjusted, AR, CAR (этап 2)
+│   ├── stats.py         # t-тест, знаков, Уилкоксон, BMP (этап 2)
+│   └── fundamentals.py, reporting.py   # этапы 3–4
+├── tests/               # pytest; fixtures/ — синтетические ответы API и эталон в Excel
+├── scripts/             # make_reference_xlsx.py — построить эталонную книгу Excel
+├── docs/                # reference_example.md — эталоны, посчитанные вручную
 ├── data/
 │   ├── raw/             # кэш API (не в git)
 │   ├── processed/       # собранные таблицы (не в git)
@@ -108,7 +132,14 @@ earnings-analyzer/
   eps_diluted), tag, unit, start, end, val, fy, fp, form, filed, accn;
 * `filings_8k` — формы 8-K с Item 2.02: ticker, cik, accession, filing_date,
   acceptance_datetime, items, report_time;
-* `data_quality_report` — check, table, severity (error / warning / info), ticker, key, detail.
+* `data_quality_report` — check, table, severity (error / warning / info), ticker, key, detail;
+* `events` — event_id, ticker, fiscal_date_ending, report_date, report_time, report_time_source,
+  time_check_8k (match / conflict / no_8k / unknown), day0, main_start, main_end, status, exclusion_reason;
+* `estimation` — event_id, ticker, model, alpha, beta, sigma, n_obs, r2, est_first, est_last, mkt_mean, mkt_ss;
+* `abnormal_returns` — event_id, ticker, model, rel_day, date, ret, mkt_ret, expected_ret, ar;
+* `car` — event_id, ticker, model, window, start, end, car, car_sd, scar, n_days;
+* `car_tests` — model, window, start, end, n, mean, median, sd, t_stat, p_t, share_pos, p_sign,
+  p_wilcoxon, bmp_t, p_bmp.
 
 ## Тесты
 
@@ -125,3 +156,16 @@ python -m pytest
 * проверки данных: чистые данные проходят, а дубль события, цена ×100, перепутанные
   даты, отрицательная выручка, нет бенчмарка — ловятся;
 * снимок: повреждение файла после снимка обнаруживается по хешу.
+
+Этап 2:
+
+* день 0: pre-market / intraday / post-market, пятница → понедельник, праздник 4 июля,
+  отчёт в выходной, время неизвестно → окно [−1; +1];
+* сверка времени с 8-K: расхождение → время 8-K и пометка `conflict`;
+* синтетика из ТЗ 5.1: β = 1,5 ± 0,05, скачок +5% в день 0 → AR₀ ≈ 5%;
+* ручной эталон (5 дней, ровные числа) и реальный эталон NVDA 28.08.2024 в Excel —
+  совпадение до 10⁻¹⁰;
+* тесты знаков, Уилкоксона и t-тест на примерах с ответом из таблиц;
+* должны «упасть»: сдвинутый день 0, сдвиг рынка на день, повтор события или цены,
+  неположительная цена, дыра в календаре бенчмарка; короткая история и пропуск цены
+  в окне [−1; +20] исключают событие с причиной, а не заполняются.
