@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import logging
 import time
 from pathlib import Path
@@ -203,23 +204,38 @@ def fetch_alphavantage_earnings(
     cache = raw_dir / "alphavantage" / f"EARNINGS_{ticker}.json"
     for attempt in range(burst_retries + 1):
         try:
-            text = cached_get(
-                AV_URL,
-                cache,
-                params={"function": "EARNINGS", "symbol": ticker, "apikey": api_key},
-                refresh=refresh,
-                session=session,
-                check=_check_alphavantage,
-                limiter=AV_LIMITER,
-                retries=1,
-            )
-            return json.loads(text)
-        except BurstLimitError:
+            return _fetch_av_once(ticker, api_key, cache, refresh, session)
+        except BurstLimitError as e:
             if attempt == burst_retries:
-                raise
+                raise type(e)(redact(str(e), api_key)) from None
             log.info("%s: Alpha Vantage просит реже — пауза %d с", ticker, 2 * (attempt + 1))
             time.sleep(2 * (attempt + 1))
+        except DataSourceError as e:
+            # Alpha Vantage повторяет ключ в тексте ошибки, а URL с ключом бывает в
+            # ошибках requests: ключ не должен попасть в лог.
+            raise type(e)(redact(str(e), api_key)) from None
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def redact(text: str, secret: str | None) -> str:
+    """Убрать секрет из текста (сообщения об ошибках, лог)."""
+    if secret:
+        text = text.replace(secret, "***")
+    return re.sub(r"(apikey=|API key as )[A-Za-z0-9]+", r"\1***", text)
+
+
+def _fetch_av_once(ticker, api_key, cache, refresh, session) -> dict:
+    text = cached_get(
+        AV_URL,
+        cache,
+        params={"function": "EARNINGS", "symbol": ticker, "apikey": api_key},
+        refresh=refresh,
+        session=session,
+        check=_check_alphavantage,
+        limiter=AV_LIMITER,
+        retries=1,
+    )
+    return json.loads(text)
 
 
 def _num(v) -> float:

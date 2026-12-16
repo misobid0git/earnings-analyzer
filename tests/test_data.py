@@ -345,3 +345,15 @@ def test_load_sec_uses_cik_override(tmp_path, monkeypatch):
     facts, filings = data.load_sec(cfg, session=FakeSession([]))
     assert set(facts["cik"]) == {1234567} and not facts.empty
     assert set(filings["ticker"]) == {"OTHR"}
+
+
+def test_api_key_never_in_error_message(tmp_path, monkeypatch):
+    """Alpha Vantage повторяет ключ в сообщении о лимите — в исключение и лог он попасть не должен."""
+    monkeypatch.setattr(data, "AV_LIMITER", data.RateLimiter(1e9))
+    key = "SECRETKEY123"
+    text = '{"Information": "We have detected your API key as SECRETKEY123 and our standard API rate limit is 25 requests per day."}'
+    s = FakeSession([FakeResponse(text)])
+    with pytest.raises(RateLimitError) as exc:
+        data.fetch_alphavantage_earnings("TEST", key, tmp_path, session=s)
+    assert key not in str(exc.value) and "***" in str(exc.value)
+    assert data.redact("url?apikey=ABC123&x=1", None) == "url?apikey=***&x=1"
