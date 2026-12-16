@@ -273,3 +273,75 @@ def test_download_all_offline_from_cache(tmp_path, monkeypatch):
     assert e.loc["2023-09-30", "report_time_source"] == "sec_8k"
     assert set(tables["prices"]["ticker"]) == {"TEST", "SPY", "XLK"}
     assert len(tables["filings_8k"]) == 3
+
+
+@pytest.mark.parametrize(
+    "utc, ny, expected",
+    [
+        ("2025-10-14T10:30:57.000Z", "2025-10-14 06:30:57", "pre-market"),   # летнее время, UTC−4
+        ("2025-01-15T11:00:00.000Z", "2025-01-15 06:00:00", "pre-market"),   # зимнее время, UTC−5
+        ("2025-01-30T21:05:00.000Z", "2025-01-30 16:05:00", "post-market"),
+        ("2025-01-30T20:30:00.000Z", "2025-01-30 15:30:00", "intraday"),     # летом это было бы 16:30
+        ("2025-07-30T20:30:00.000Z", "2025-07-30 16:30:00", "post-market"),
+        ("2025-01-31T02:10:00.000Z", "2025-01-30 21:10:00", "post-market"),  # в UTC уже следующий день
+    ],
+)
+def test_sec_acceptance_time_is_utc(utc, ny, expected):
+    page = {"accessionNumber": ["a"], "filingDate": [ny[:10]], "acceptanceDateTime": [utc],
+            "form": ["8-K"], "items": ["2.02"]}
+    df = parse_submissions_8k([page], "X", 1)
+    assert df["acceptance_datetime"].iloc[0] == pd.Timestamp(ny)
+    assert df["report_time"].iloc[0] == expected
+
+
+def test_alphavantage_burst_vs_daily_limit():
+    with pytest.raises(data.BurstLimitError):
+        data._check_alphavantage((FIXTURES / "av_burst_limit.json").read_text())
+    try:
+        data._check_alphavantage((FIXTURES / "av_rate_limit.json").read_text())
+    except data.BurstLimitError:  # дневной лимит не должен приниматься за «слишком часто»
+        pytest.fail("дневной лимит распознан как burst")
+    except RateLimitError:
+        pass
+
+
+def test_alphavantage_burst_is_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(data.time, "sleep", lambda s: None)
+    monkeypatch.setattr(data, "AV_LIMITER", data.RateLimiter(1e9))
+    burst = (FIXTURES / "av_burst_limit.json").read_text()
+    ok = (FIXTURES / "av_earnings_TEST.json").read_text()
+    s = FakeSession([FakeResponse(burst), FakeResponse(ok)])
+    payload = data.fetch_alphavantage_earnings("TEST", "key", tmp_path, session=s)
+    assert s.calls == 2 and len(payload["quarterlyEarnings"]) == 4
+    assert (tmp_path / "alphavantage" / "EARNINGS_TEST.json").exists()
+
+
+def test_alphavantage_daily_limit_not_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "AV_LIMITER", data.RateLimiter(1e9))
+    s = FakeSession([FakeResponse((FIXTURES / "av_rate_limit.json").read_text())])
+    with pytest.raises(RateLimitError):
+        data.fetch_alphavantage_earnings("TEST", "key", tmp_path, session=s)
+    assert s.calls == 1
+
+
+def test_load_sec_uses_cik_override(tmp_path, monkeypatch):
+    """CIK из config.yaml важнее таблицы тикеров SEC (случай XOM)."""
+    import copy
+
+    from src.config import parse_config
+    from tests.conftest import SMALL_CONFIG
+
+    raw_cfg = copy.deepcopy(SMALL_CONFIG)
+    raw_cfg["companies"] = [{"ticker": "OTHR", "sector": "Energy", "etf": "XLE", "cik": 1234567}]
+    cfg = parse_config(raw_cfg, root=tmp_path)
+    raw = cfg.path("raw")
+    for sub in ("sec/companyfacts", "sec/submissions"):
+        (raw / sub).mkdir(parents=True, exist_ok=True)
+    # В таблице SEC у OTHR другой CIK (7654321), данных по нему в кэше нет.
+    shutil.copy(FIXTURES / "sec_company_tickers.json", raw / "sec" / "company_tickers.json")
+    shutil.copy(FIXTURES / "sec_companyfacts_TEST.json", raw / "sec" / "companyfacts" / "CIK0001234567.json")
+    shutil.copy(FIXTURES / "sec_submissions_TEST.json", raw / "sec" / "submissions" / "CIK0001234567.json")
+    monkeypatch.setattr(data, "get_secret", lambda name: None)
+    facts, filings = data.load_sec(cfg, session=FakeSession([]))
+    assert set(facts["cik"]) == {1234567} and not facts.empty
+    assert set(filings["ticker"]) == {"OTHR"}

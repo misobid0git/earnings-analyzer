@@ -14,6 +14,7 @@ sample:
 benchmark: SPY
 
 # 30 компаний S&P 500, по 5 в 6 секторах. etf — отраслевой SPDR ETF для проверки устойчивости.
+# cik (необязательно) — явный CIK SEC, если автоматический поиск по тикеру даёт не того эмитента.
 companies:
   # Технологии
   - {ticker: AAPL, sector: Technology, etf: XLK}
@@ -46,7 +47,9 @@ companies:
   - {ticker: DE, sector: Industrials, etf: XLI}
   - {ticker: LMT, sector: Industrials, etf: XLI}
   # Энергетика
-  - {ticker: XOM, sector: Energy, etf: XLE}
+  # XOM: в 2026 г. создана новая холдинговая компания (CIK 2115436, форма 8-K12B) без истории;
+  # таблица тикеров SEC отдаёт её CIK. История 2019–2025 — у прежнего эмитента, CIK 34088.
+  - {ticker: XOM, sector: Energy, etf: XLE, cik: 34088}
   - {ticker: CVX, sector: Energy, etf: XLE}
   - {ticker: COP, sector: Energy, etf: XLE}
   - {ticker: SLB, sector: Energy, etf: XLE}

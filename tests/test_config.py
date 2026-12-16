@@ -51,3 +51,11 @@ def test_dotenv_does_not_override_env(tmp_path, monkeypatch):
     assert os.environ["BAR_KEY"] == "bar"
     monkeypatch.setenv("EMPTY_KEY", "  ")
     assert get_secret("EMPTY_KEY") is None
+
+
+def test_cik_override():
+    raw = copy.deepcopy(SMALL_CONFIG)
+    raw["companies"][0]["cik"] = 34088
+    cfg = parse_config(raw)
+    assert cfg.cik_overrides == {"AAA": 34088}
+    assert load_config().cik_overrides == {"XOM": 34088}

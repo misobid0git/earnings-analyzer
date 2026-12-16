@@ -56,7 +56,7 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "cik": "int",
         "accession": "str",
         "filing_date": "date",
-        "acceptance_datetime": "datetime",   # время приёма SEC, America/New_York, без tz
+        "acceptance_datetime": "datetime",   # время приёма SEC, переведено из UTC в America/New_York, без tz
         "items": "str",
         "report_time": "str",
     },

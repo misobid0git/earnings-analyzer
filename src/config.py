@@ -21,6 +21,7 @@ class Company:
     ticker: str
     sector: str
     etf: str
+    cik: int | None = None   # явный CIK SEC, если таблица тикеров SEC даёт не тот (смена эмитента)
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,10 @@ class Config:
     @property
     def tickers(self) -> list[str]:
         return [c.ticker for c in self.companies]
+
+    @property
+    def cik_overrides(self) -> dict[str, int]:
+        return {c.ticker: c.cik for c in self.companies if c.cik is not None}
 
     @property
     def etfs(self) -> list[str]:
@@ -67,7 +72,12 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
     try:
         sample = raw["sample"]
         companies = tuple(
-            Company(ticker=str(c["ticker"]).upper(), sector=str(c["sector"]), etf=str(c["etf"]).upper())
+            Company(
+                ticker=str(c["ticker"]).upper(),
+                sector=str(c["sector"]),
+                etf=str(c["etf"]).upper(),
+                cik=int(c["cik"]) if c.get("cik") is not None else None,
+            )
             for c in raw["companies"]
         )
         cfg = Config(

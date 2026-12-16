@@ -57,7 +57,11 @@ class DataSourceError(RuntimeError):
 
 
 class RateLimitError(DataSourceError):
-    """Источник сообщил о превышении лимита запросов."""
+    """Источник сообщил о превышении лимита запросов (дневной лимит: дальше в этот день не пробовать)."""
+
+
+class BurstLimitError(RateLimitError):
+    """Слишком частые запросы (Alpha Vantage: 1 запрос в секунду) — надо подождать и повторить."""
 
 
 # --------------------------------------------------------------------------- HTTP и кэш
@@ -179,21 +183,43 @@ def _check_alphavantage(text: str) -> None:
     if "Error Message" in payload:
         raise DataSourceError(f"Alpha Vantage: {payload['Error Message']}")
     msg = payload.get("Note") or payload.get("Information") or str(payload)[:200]
+    low = msg.lower()
+    # Два разных сообщения: «25 requests per day» (дневной лимит исчерпан) и
+    # «1 request per second» / «spreading out» (слишком часто — подождать и повторить).
+    if "per second" in low or "spreading out" in low or "burst" in low:
+        raise BurstLimitError(f"Alpha Vantage: {msg}")
     raise RateLimitError(f"Alpha Vantage: {msg}")
 
 
-def fetch_alphavantage_earnings(ticker: str, api_key: str, raw_dir: Path, refresh=False, session=None) -> dict:
+# Бесплатный ключ Alpha Vantage: не чаще 1 запроса в секунду — держим запас.
+AV_LIMITER = RateLimiter(max_per_sec=0.6)
+
+
+def fetch_alphavantage_earnings(
+    ticker: str, api_key: str, raw_dir: Path, refresh=False, session=None, burst_retries: int = 3
+) -> dict:
+    """EARNINGS для одного тикера. На «слишком часто» ждём и повторяем;
+    на дневной лимит поднимаем RateLimitError (ответ не кэшируется)."""
     cache = raw_dir / "alphavantage" / f"EARNINGS_{ticker}.json"
-    text = cached_get(
-        AV_URL,
-        cache,
-        params={"function": "EARNINGS", "symbol": ticker, "apikey": api_key},
-        refresh=refresh,
-        session=session,
-        check=_check_alphavantage,
-        retries=1,
-    )
-    return json.loads(text)
+    for attempt in range(burst_retries + 1):
+        try:
+            text = cached_get(
+                AV_URL,
+                cache,
+                params={"function": "EARNINGS", "symbol": ticker, "apikey": api_key},
+                refresh=refresh,
+                session=session,
+                check=_check_alphavantage,
+                limiter=AV_LIMITER,
+                retries=1,
+            )
+            return json.loads(text)
+        except BurstLimitError:
+            if attempt == burst_retries:
+                raise
+            log.info("%s: Alpha Vantage просит реже — пауза %d с", ticker, 2 * (attempt + 1))
+            time.sleep(2 * (attempt + 1))
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _num(v) -> float:
@@ -459,12 +485,13 @@ def fetch_sec_submissions(cik: int, raw_dir: Path, refresh=False, session=None, 
 def parse_submissions_8k(pages: Iterable[dict], ticker: str, cik: int, rt_cfg: dict | None = None) -> pd.DataFrame:
     """Страницы submissions → формы 8-K с Item 2.02 и временем приёма.
 
-    acceptanceDateTime в JSON SEC записан с суффиксом 'Z', но по наблюдениям
-    совпадает с временем приёма на странице EDGAR, то есть с временем Нью-Йорка.
-    Поэтому суффикс отбрасывается и время считается нью-йоркским.
-    Это допущение проверяется на этапе 2 сверкой с yfinance (см. PROJECT.md).
+    acceptanceDateTime в JSON SEC — время UTC (суффикс 'Z'). Оно переводится в
+    America/New_York (с учётом летнего времени) и хранится без часового пояса.
+    Проверено на реальных данных: после перевода время совпадает с yfinance
+    в 99,8% из 539 пар; если считать его нью-йоркским — только в 14,7% (PROJECT.md).
     """
     rt_cfg = rt_cfg or {}
+    tz = rt_cfg.get("timezone", "America/New_York")
     rows = []
     for page in pages:
         n = len(page.get("form", []))
@@ -474,8 +501,8 @@ def parse_submissions_8k(pages: Iterable[dict], ticker: str, cik: int, rt_cfg: d
             items = str(page.get("items", [""] * n)[i] or "")
             if "2.02" not in items.split(","):
                 continue
-            acc = str(page["acceptanceDateTime"][i]).replace("Z", "").replace(".000", "")
-            ts = pd.Timestamp(acc)
+            ts = pd.Timestamp(page["acceptanceDateTime"][i])
+            ts = (ts.tz_localize("UTC") if ts.tzinfo is None else ts).tz_convert(tz).tz_localize(None)
             rows.append(
                 {
                     "ticker": ticker, "cik": cik, "accession": page["accessionNumber"][i],
@@ -545,8 +572,11 @@ def load_earnings(cfg: Config, refresh=False, session=None) -> pd.DataFrame:
                     got = parse_yfinance_earnings(fetch_yfinance_earnings(t, raw_dir, refresh), t, cfg.report_time)
                 if got is not None and not got.empty:
                     break
+            except BurstLimitError as e:
+                log.warning("%s: %s — повторы не помогли, тикер из резерва", t, e)
             except RateLimitError as e:
-                log.warning("%s: %s — дневной лимит исчерпан, остальные тикеры завтра или из резерва", t, e)
+                log.warning("%s: %s — дневной лимит исчерпан; остальные тикеры из резерва, "
+                            "повторный запуск download завтра докачает их из Alpha Vantage", t, e)
                 av_blocked = True
             except Exception as e:  # noqa: BLE001 — один тикер не должен ронять загрузку
                 log.warning("%s: источник %s не сработал: %s", t, src, e)
@@ -586,6 +616,10 @@ def load_sec(cfg: Config, refresh=False, session=None) -> tuple[pd.DataFrame, pd
     raw_dir = cfg.path("raw")
     limiter = RateLimiter(cfg.sources.get("sec_rate_limit_per_sec", 8))
     cik_map = fetch_sec_ticker_map(raw_dir, refresh, session, limiter)
+    for t, cik in cfg.cik_overrides.items():
+        if cik_map.get(t) not in (None, cik):
+            log.info("%s: CIK из config.yaml (%d) вместо CIK из таблицы SEC (%d)", t, cik, cik_map[t])
+        cik_map[t] = cik
     min_end = cfg.start_date - pd.Timedelta(days=550)  # база для роста г/г
     facts, filings = [], []
     for t in cfg.tickers:
@@ -634,7 +668,7 @@ def report_time_coverage(earnings: pd.DataFrame) -> pd.DataFrame:
 
 
 __all__ = [
-    "REPORT_TIMES", "DataSourceError", "RateLimitError", "cached_get", "classify_timestamp",
+    "REPORT_TIMES", "DataSourceError", "RateLimitError", "BurstLimitError", "cached_get", "classify_timestamp",
     "normalize_report_time", "parse_alphavantage_earnings", "parse_yfinance_earnings",
     "parse_yfinance_prices", "parse_stooq_prices", "parse_companyfacts", "parse_submissions_8k",
     "parse_sec_ticker_map", "fill_report_time_from_8k", "download_all",
