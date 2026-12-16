@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Earnings Analyzer ---
+# Кэш ответов API и промежуточные таблицы — не в git (снимок data/snapshot/ — в git)
+data/raw/
+data/processed/
+output/*
+!output/.gitkeep
