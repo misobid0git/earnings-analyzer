@@ -133,6 +133,79 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "bmp_t": "float",
         "p_bmp": "float",
     },
+    # Характеристики отчёта по событиям (этап 3, fundamentals.py, ТЗ 2.4).
+    "features": {
+        "event_id": "str",
+        "ticker": "str",
+        "report_date": "date",
+        "day0": "date",
+        "period_end": "date",          # конец отчётного квартала (по XBRL)
+        "period_source": "str",        # fiscal_date_ending | inferred | none
+        "eps_reported": "float",
+        "eps_estimated": "float",
+        "eps_prev_year": "float",      # EPS того же квартала год назад (тот же источник), для SUE
+        "eps_surprise_pct": "float",   # surprisePercentage источника, только для карточек
+        "price_m2": "float",           # цена закрытия в день −2
+        "surp": "float",               # (EPS − консенсус) / P(−2)
+        "sue": "float",                # (EPS_q − EPS_{q−4}) / P(−2)
+        "surprise": "float",           # SURP, без консенсуса — SUE
+        "surprise_source": "str",      # consensus | sue | none
+        "consensus_excluded": "str",   # причина исключения консенсуса (config.yaml) или пусто
+        "beat_miss": "str",            # beat | meet | miss | none (по консенсусу)
+        "rev": "float",
+        "rev_prev": "float",           # выручка того же квартала год назад
+        "rev_tag": "str",
+        "ni": "float",
+        "ni_prev": "float",
+        "ni_tag": "str",
+        "rev_growth": "float",
+        "ni_growth": "float",
+        "ni_growth_flag": "str",       # ok | small_base | missing
+        "margin": "float",
+        "margin_prev": "float",
+        "margin_change": "float",      # в долях (0.01 = 1 п.п.)
+    },
+    # Тесты среднего CAR по группам событий (этап 3, stats.py).
+    "group_tests": {
+        "grouping": "str",             # surprise_tercile | beat_miss
+        "group": "str",                # low | mid | high | high_minus_low | beat | miss | beat_minus_miss ...
+        "model": "str",
+        "window": "str",
+        "n": "int",
+        "mean": "float",
+        "median": "float",
+        "sd": "float",
+        "t_stat": "float",
+        "p_t": "float",
+        "share_pos": "float",
+        "p_sign": "float",
+        "p_wilcoxon": "float",
+        "bmp_t": "float",
+        "p_bmp": "float",
+    },
+    # Средний накопленный AR по дням для групп (этап 3, кривые CAR).
+    "car_paths": {
+        "grouping": "str",
+        "group": "str",
+        "model": "str",
+        "rel_day": "int",
+        "n": "int",
+        "mean_car": "float",           # средний Σ AR от первого дня кривой до rel_day
+        "se": "float",
+    },
+    # Регрессии CAR на характеристики отчёта (этап 3, stats.py, ТЗ 2.6).
+    "regression": {
+        "spec": "str",                 # fe_only | surp | growth | full
+        "term": "str",
+        "coef": "float",
+        "se": "float",                 # кластеризована по неделе отчёта
+        "t_stat": "float",
+        "p_value": "float",
+        "n": "int",
+        "n_clusters": "int",
+        "r2": "float",
+        "r2_adj": "float",
+    },
     # Итог проверок данных.
     "data_quality_report": {
         "check": "str",

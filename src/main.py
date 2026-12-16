@@ -9,6 +9,11 @@
 Команды этапа 2:
   event-study [--source S] день 0, market model, AR/CAR, тесты значимости → output/*.csv
                            (S = snapshot по умолчанию | processed)
+
+Команды этапа 3:
+  report [--source S]      event study + сюрприз и рост (XBRL) + группы + регрессия →
+                           output/report.md, figures/, cases/ (карточки «парадоксов»), *.csv
+  case TICKER DATE         карточка одного события (DATE — дата отчёта, ГГГГ-ММ-ДД)
 """
 
 from __future__ import annotations
@@ -151,6 +156,80 @@ def cmd_event_study(cfg, args) -> int:
     return 0
 
 
+def run_analysis(tables: dict, cfg) -> dict:
+    """Этап 3 целиком: event study → характеристики → группы → тесты → регрессия → «парадоксы»."""
+    from .fundamentals import build_features, surprise_checks
+    from .reporting import analysis_table, group_table, paradox_events
+    from .stats import car_paths, group_tests, run_regressions
+
+    res = run_event_study(tables, cfg)
+    a = cfg.analysis
+    feats = build_features(res["events"], tables["earnings"], tables["fundamentals"], tables["prices"], cfg)
+    table = analysis_table(feats, res["events"], res["car"], res["abnormal_returns"], cfg)
+    groups = group_table(table, int(a["surprise_groups"]))
+    days = tuple(int(x) for x in a["path_days"])
+    res.update({
+        "features": feats,
+        "surprise_checks": surprise_checks(feats, cfg),
+        "table": table,
+        "groups": groups,
+        "group_tests": group_tests(res["car"], groups, res["events"]),
+        "car_paths": car_paths(res["abnormal_returns"], groups, days, res["events"]),
+        "regression": run_regressions(table, tuple(float(x) for x in a["winsorize"]), bool(a["quarter_fe"])),
+        "paradox": paradox_events(table, cfg),
+    })
+    return res
+
+
+def cmd_report(cfg, args) -> int:
+    from .reporting import build_report, plot_car_by_group, plot_surp_vs_car, regression_md, write_cases
+    from .validate import DataValidationError
+
+    tables = _load_tables(cfg, args.source)
+    try:
+        res = run_analysis(tables, cfg)
+    except DataValidationError as e:
+        print(e, file=sys.stderr)
+        return 1
+    out = cfg.path("output")
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("events", "estimation", "abnormal_returns", "car", "car_tests",
+                 "features", "group_tests", "car_paths", "regression"):
+        write_table(res[name], out / f"{name}.csv", name)
+    write_table(res["surprise_checks"], out / "surprise_checks.csv", "data_quality_report")
+    model = cfg.analysis["model"]
+    winsor = tuple(float(x) for x in cfg.analysis["winsorize"])
+    plot_car_by_group(res["car_paths"], model, out / "figures" / "car_by_group.png")
+    plot_surp_vs_car(res["table"], res["groups"], out / "figures" / "surp_vs_car.png", winsor)
+    cases = write_cases(res["table"], res["abnormal_returns"], res["paradox"]["event_id"], out / "cases", cfg)
+    report = build_report(res, cfg, out)
+    print(regression_md(res["regression"]))
+    print(f"\nКарточек «парадоксов»: {len(cases)} (output/cases/)")
+    print(f"Отчёт: {report}")
+    return 0
+
+
+def cmd_case(cfg, args) -> int:
+    from .reporting import write_cases
+    from .validate import DataValidationError
+
+    tables = _load_tables(cfg, args.source)
+    try:
+        res = run_analysis(tables, cfg)
+    except DataValidationError as e:
+        print(e, file=sys.stderr)
+        return 1
+    eid = f"{args.ticker.upper()}_{args.date}"
+    try:
+        (path,) = write_cases(res["table"], res["abnormal_returns"], [eid], cfg.path("output") / "cases", cfg)
+    except KeyError as e:
+        print(e.args[0], file=sys.stderr)
+        return 2
+    print(path.read_text(encoding="utf-8"))
+    print(f"Карточка: {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m src.main", description="Earnings Analyzer")
     p.add_argument("--config", default=str(ROOT / "config.yaml"))
@@ -176,6 +255,16 @@ def build_parser() -> argparse.ArgumentParser:
     es = sub.add_parser("event-study", help="день 0, AR/CAR и тесты значимости")
     es.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
     es.set_defaults(func=cmd_event_study)
+
+    r = sub.add_parser("report", help="этап 3: сюрприз, группы, регрессия, отчёт и карточки")
+    r.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
+    r.set_defaults(func=cmd_report)
+
+    c = sub.add_parser("case", help="карточка одного события, например: case NVDA 2024-08-28")
+    c.add_argument("ticker")
+    c.add_argument("date", help="дата отчёта ГГГГ-ММ-ДД")
+    c.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
+    c.set_defaults(func=cmd_case)
     return p
 
 
