@@ -56,6 +56,7 @@ companies:
   - {ticker: EOG, sector: Energy, etf: XLE}
 
 # Окна в торговых днях относительно дня 0 (используются с этапа 2).
+# Имена окон event_main, event_wide, pre_event, drift попадают в car.csv.
 windows:
   estimation: [-250, -11]
   min_estimation_obs: 120
@@ -63,6 +64,19 @@ windows:
   event_wide: [-1, 1]
   pre_event: [-5, -2]
   drift: [2, 20]
+  # Событие исключается, если в этом окне нет цены акции или бенчмарка (ТЗ 3.2).
+  required_prices: [-1, 20]
+  # Основное окно, если время отчёта неизвестно (ТЗ 2.1): покрывает и pre-, и post-market.
+  main_if_time_unknown: event_wide
+
+# Таблица событий (этап 2, ТЗ 2.1 и 3.2).
+events:
+  # Если время отчёта по Alpha Vantage / yfinance расходится со временем приёма
+  # формы 8-K Item 2.02, поданной в тот же день, верим 8-K (официальное время SEC).
+  # Значения: sec_8k | earnings_source. См. PROJECT.md, журнал решений.
+  time_conflict_rule: sec_8k
+  # Два отчёта одной компании ближе этого числа календарных дней — оба исключаются (ТЗ 3.2: ±3 дня).
+  min_days_between_reports: 3
 
 # Пороги проверок данных (ТЗ, раздел 5.2).
 validation:

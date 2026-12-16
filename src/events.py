@@ -1,10 +1,139 @@
-"""Таблица событий и день 0 (этап 2).
+"""Таблица событий и день 0 (этап 2, ТЗ 2.1 и 3.2).
 
-Контракт выхода — events.csv: ticker, event_id, report_date, report_time, day0.
-Правило дня 0 (ТЗ 2.1): pre-market/intraday → дата отчёта; post-market → следующий
-торговый день; unknown → дата отчёта, основное окно [-1; +1].
+Контракт выхода — таблица `events` в src/schemas.py.
+
+Правило дня 0 (ТЗ 2.1):
+* pre-market или intraday → день 0 = дата отчёта (если это торговый день);
+* post-market → следующий торговый день после даты отчёта;
+* время неизвестно → дата отчёта, а основным окном берётся [-1; +1];
+* дата отчёта пришлась на выходной или праздник → первый торговый день после неё.
+
+Торговый календарь — дни, в которые есть цена бенчмарка (SPY). Праздники биржи
+поэтому учитываются автоматически, без отдельного списка.
+
+Время отчёта сверяется с формой 8-K Item 2.02, поданной в тот же день. Если они
+расходятся, по умолчанию верим 8-K (официальное время приёма SEC) — правило
+`events.time_conflict_rule` в config.yaml; такое событие помечено `conflict`.
 """
 
+from __future__ import annotations
 
-def build_events(*args, **kwargs):  # pragma: no cover - этап 2
-    raise NotImplementedError("Этап 2: events.build_events")
+import logging
+
+import numpy as np
+import pandas as pd
+
+from .config import Config
+from .schemas import conform
+
+log = logging.getLogger(__name__)
+
+
+class EventError(ValueError):
+    """Таблицу событий нельзя построить (нет календаря, повтор события и т. п.)."""
+
+
+def trading_calendar(prices: pd.DataFrame, benchmark: str) -> pd.DatetimeIndex:
+    """Торговые дни = дни, в которые есть цена бенчмарка."""
+    d = prices.loc[(prices["ticker"] == benchmark) & prices["adj_close"].notna(), "date"]
+    if d.empty:
+        raise EventError(f"Нет цен бенчмарка {benchmark}: торговый календарь не построить")
+    if d.duplicated().any():
+        raise EventError(f"Цены бенчмарка {benchmark} повторяются по датам")
+    return pd.DatetimeIndex(np.sort(d.to_numpy()))
+
+
+def compute_day0(report_date: pd.Timestamp, report_time: str, calendar: pd.DatetimeIndex) -> pd.Timestamp:
+    """День 0 по правилу ТЗ 2.1. NaT, если нужного торгового дня нет в календаре."""
+    if pd.isna(report_date):
+        return pd.NaT
+    report_date = pd.Timestamp(report_date).normalize()
+    pos = int(calendar.searchsorted(report_date, side="left"))  # первый торговый день >= даты отчёта
+    if report_time == "post-market" and pos < len(calendar) and calendar[pos] == report_date:
+        pos += 1
+    if pos >= len(calendar) or report_date < calendar[0]:
+        return pd.NaT  # дата вне периода цен: торговый день не определить
+    return calendar[pos]
+
+
+def reconcile_report_time(earnings: pd.DataFrame, filings: pd.DataFrame, rule: str = "sec_8k") -> pd.DataFrame:
+    """Сверить время отчёта с 8-K Item 2.02, поданной в тот же день (по времени Нью-Йорка).
+
+    Добавляет колонку time_check_8k: match | conflict | no_8k | unknown.
+    При conflict и rule == "sec_8k" время и источник берутся из 8-K.
+    """
+    out = earnings.copy()
+    out["time_check_8k"] = "no_8k"
+    if filings.empty or out.empty:
+        return out
+    f = filings.assign(acc_date=filings["acceptance_datetime"].dt.normalize())
+    # первая 8-K дня: пресс-релиз о результатах подаётся раньше возможных исправлений
+    f = f.sort_values("acceptance_datetime").drop_duplicates(["ticker", "acc_date"], keep="first")
+    rt8 = out.merge(
+        f[["ticker", "acc_date", "report_time"]].rename(columns={"acc_date": "report_date", "report_time": "rt_8k"}),
+        on=["ticker", "report_date"], how="left",
+    )["rt_8k"].to_numpy()
+    has = pd.notna(rt8) & (rt8 != "unknown")
+    own = out["report_time"].to_numpy()
+    own_known = own != "unknown"
+    check = np.where(~has, "no_8k", np.where(~own_known, "unknown", np.where(own == rt8, "match", "conflict")))
+    out["time_check_8k"] = check
+    if rule == "sec_8k":
+        take = (check == "conflict") | ((check == "unknown") & has)
+        out.loc[take, "report_time"] = rt8[take]
+        out.loc[take, "report_time_source"] = "sec_8k"
+    n_conf = int((check == "conflict").sum())
+    if n_conf:
+        rows = out.loc[check == "conflict", ["ticker", "report_date"]]
+        log.warning("Время отчёта расходится с 8-K в %d событиях (правило: %s): %s", n_conf, rule,
+                    ", ".join(f"{t} {d.date()}" for t, d in rows.itertuples(index=False)))
+    return out
+
+
+def _close_reports(e: pd.DataFrame, min_days: int) -> pd.Series:
+    """True для отчётов, у которых другой отчёт той же компании ближе min_days дней."""
+    flag = pd.Series(False, index=e.index)
+    if min_days <= 0:
+        return flag
+    for _, g in e.sort_values("report_date").groupby("ticker"):
+        d = g["report_date"]
+        gap_prev = d.diff().dt.days
+        gap_next = -d.diff(-1).dt.days
+        close = (gap_prev <= min_days) | (gap_next <= min_days)
+        flag.loc[g.index] = close.fillna(False).to_numpy()
+    return flag
+
+
+def build_events(earnings: pd.DataFrame, filings: pd.DataFrame, prices: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """Таблица событий: день 0, основное окно и причины исключения.
+
+    Исключения на этом шаге (ТЗ 3.2): нет торгового дня 0 в данных цен; другой отчёт
+    той же компании ближе `events.min_days_between_reports` дней. Исключения по ценам
+    (короткое оценочное окно, пропуски цен) добавляет metrics.event_study.
+    """
+    if earnings.duplicated(["ticker", "report_date"]).any():
+        dup = earnings.loc[earnings.duplicated(["ticker", "report_date"], keep=False), ["ticker", "report_date"]]
+        raise EventError(f"Повтор события (ticker, report_date): {dup.drop_duplicates().to_dict('records')[:5]}")
+
+    rule = cfg.events.get("time_conflict_rule", "sec_8k")
+    e = reconcile_report_time(earnings, filings, rule).reset_index(drop=True)
+    cal = trading_calendar(prices, cfg.benchmark)
+    w = cfg.windows
+    unknown_window = w[w.get("main_if_time_unknown", "event_wide")]
+
+    e["day0"] = [compute_day0(d, t, cal) for d, t in zip(e["report_date"], e["report_time"])]
+    known = e["report_time"] != "unknown"
+    e["main_start"] = np.where(known, int(w["event_main"][0]), int(unknown_window[0]))
+    e["main_end"] = np.where(known, int(w["event_main"][1]), int(unknown_window[1]))
+    e["event_id"] = e["ticker"] + "_" + e["report_date"].dt.strftime("%Y-%m-%d")
+
+    reason = pd.Series("", index=e.index, dtype=object)
+    reason[e["day0"].isna()] = "no_day0"
+    close = _close_reports(e, int(cfg.events.get("min_days_between_reports", 3)))
+    reason[(reason == "") & close] = "close_reports"
+    e["status"] = np.where(reason == "", "ok", "excluded")
+    e["exclusion_reason"] = reason
+
+    out = conform(e, "events").sort_values(["ticker", "report_date"]).reset_index(drop=True)
+    log.info("Событий: %d, исключено на шаге events: %d", len(out), int((out["status"] != "ok").sum()))
+    return out
