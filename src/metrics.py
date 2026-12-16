@@ -7,13 +7,16 @@
 
 Модели:
 * market_model — R_i = α + β·R_m + ε, МНК на оценочном окне (основная, ТЗ 2.3);
-* market_adjusted — α = 0, β = 1, AR = R_i − R_m (проверка устойчивости, ТЗ 2.3).
+* market_adjusted — α = 0, β = 1, AR = R_i − R_m (проверка устойчивости, ТЗ 2.3);
+* sector_model — та же рыночная модель, но R_m — доходность отраслевого SPDR ETF компании
+  (config.yaml, `etf`) вместо SPY (проверка устойчивости, этап 4, ТЗ 2.3 и 5.3).
 
 AR_t = R_t − (α + β·R_m,t);  CAR[t1; t2] = Σ AR_t.
 
 Для теста BMP каждому CAR сопоставляется ст. отклонение ошибки прогноза
 (MacKinlay 1997, ур. 13; Boehmer, Musumeci, Poulsen 1991):
-  market_model:    Var(CAR) = σ² · [L + L²/T + (Σ R_m,t − L·R̄_m)² / Σ(R_m,τ − R̄_m)²]
+  market_model, sector_model:
+                   Var(CAR) = σ² · [L + L²/T + (Σ R_m,t − L·R̄_m)² / Σ(R_m,τ − R̄_m)²]
   market_adjusted: Var(CAR) = σ² · L,
 где L — длина окна, T — число наблюдений оценочного окна, R̄_m — средняя доходность
 рынка на оценочном окне. SCAR = CAR / sd(CAR).
@@ -32,7 +35,8 @@ from .schemas import conform, empty
 
 log = logging.getLogger(__name__)
 
-MODELS = ("market_model", "market_adjusted")
+MODELS = ("market_model", "market_adjusted")       # основной расчёт (этапы 2–3)
+ROBUSTNESS_MODELS = ("sector_model",)              # только для проверок устойчивости (этап 4)
 
 
 class MetricsError(ValueError):
@@ -97,14 +101,15 @@ def fit_market_adjusted(r: np.ndarray, m: np.ndarray) -> dict:
             "r2": np.nan, "mkt_mean": float(mx), "mkt_ss": float(((m - mx) ** 2).sum())}
 
 
-FITTERS = {"market_model": fit_market_model, "market_adjusted": fit_market_adjusted}
+FITTERS = {"market_model": fit_market_model, "market_adjusted": fit_market_adjusted,
+           "sector_model": fit_market_model}
 
 
 def car_sd(model: str, est: dict, mkt_window: np.ndarray) -> float:
     """Ст. отклонение ошибки прогноза CAR на окне с доходностями рынка mkt_window."""
     L = len(mkt_window)
     s2 = est["sigma"] ** 2
-    if model == "market_model":
+    if model in ("market_model", "sector_model"):
         T = est["n_obs"]
         k = (float(np.sum(mkt_window)) - L * est["mkt_mean"]) ** 2 / est["mkt_ss"]
         return float(np.sqrt(s2 * (L + L * L / T + k)))
@@ -128,6 +133,10 @@ def event_study(events: pd.DataFrame, prices: pd.DataFrame, cfg: Config,
     наблюдений в оценочном окне; missing_prices — нет доходности акции или рынка
     в окне windows.required_prices. Возвращает events (со статусами), estimation,
     abnormal_returns, car.
+
+    Исключения считаются по SPY для всех моделей, поэтому набор событий не зависит от
+    списка моделей. У sector_model рынок — отраслевой ETF компании; если у ETF нет цены,
+    CAR окна — пропуск (NaN), а не сумма части дней.
     """
     for m in models:
         if m not in FITTERS:
@@ -135,7 +144,11 @@ def event_study(events: pd.DataFrame, prices: pd.DataFrame, cfg: Config,
     cal = trading_calendar(prices, cfg.benchmark)
     bench = cfg.benchmark
     tickers = sorted(set(events["ticker"]))
-    R = returns_matrix(prices, tickers + [bench], cal)
+    etf_of = {c.ticker: c.etf for c in cfg.companies}
+    if "sector_model" in models and (missing := [t for t in tickers if t not in etf_of]):
+        raise MetricsError(f"Нет отраслевого ETF в config.yaml для {missing}")
+    etfs = sorted({etf_of[t] for t in tickers} - {bench} - set(tickers)) if "sector_model" in models else []
+    R = returns_matrix(prices, tickers + [bench] + etfs, cal)
     Rv = {t: R[t].to_numpy() for t in R.columns}
     rm_all = Rv[bench]
     n_cal = len(cal)
@@ -182,17 +195,22 @@ def event_study(events: pd.DataFrame, prices: pd.DataFrame, cfg: Config,
         all_wins["main"] = (int(e["main_start"]), int(e["main_end"]))
 
         for model in models:
-            est = FITTERS[model](r_est, m_est)
+            if model == "sector_model":   # рынок — отраслевой ETF компании
+                m_all = Rv[etf_of[e["ticker"]]]
+                m_est_m, m_ev_m = take(m_all, est_pos), take(m_all, ev_pos)
+            else:
+                m_est_m, m_ev_m = m_est, m_ev
+            est = FITTERS[model](r_est, m_est_m)
             est_rows.append({"event_id": e["event_id"], "ticker": e["ticker"], "model": model, **est,
                              "est_first": cal[vdates[0]], "est_last": cal[vdates[-1]]})
-            expected = est["alpha"] + est["beta"] * m_ev
+            expected = est["alpha"] + est["beta"] * m_ev_m
             ar = r_ev - expected
             ar_rows.append(pd.DataFrame({"event_id": e["event_id"], "ticker": e["ticker"], "model": model,
-                                         "rel_day": rel, "date": dates, "ret": r_ev, "mkt_ret": m_ev,
+                                         "rel_day": rel, "date": dates, "ret": r_ev, "mkt_ret": m_ev_m,
                                          "expected_ret": expected, "ar": ar}))
             for name, (a, b) in all_wins.items():
                 sl = slice(a - lo, b - lo + 1)
-                seg, mseg = ar[sl], m_ev[sl]
+                seg, mseg = ar[sl], m_ev_m[sl]
                 n_days = int((~np.isnan(seg)).sum())
                 full = n_days == len(seg)   # неполное окно не суммируем: пропуск остаётся пропуском
                 car = float(seg.sum()) if full else np.nan

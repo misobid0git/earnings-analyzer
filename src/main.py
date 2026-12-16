@@ -13,7 +13,13 @@
 Команды этапа 3:
   report [--source S]      event study + сюрприз и рост (XBRL) + группы + регрессия →
                            output/report.md, figures/, cases/ (карточки «парадоксов»), *.csv
+                           + этап 4: placebo, перестановочный тест, устойчивость (placebo.csv,
+                           permutation.csv, robustness.csv; --skip-checks — без этапа 4)
   case TICKER DATE         карточка одного события (DATE — дата отчёта, ГГГГ-ММ-ДД)
+
+Этап 4:
+  headline [--write]       ключевые числа результата; --write сохраняет их в tests/expected/headline.json
+                           (регрессионные тесты сверяют с этим файлом)
 """
 
 from __future__ import annotations
@@ -182,7 +188,9 @@ def run_analysis(tables: dict, cfg) -> dict:
 
 
 def cmd_report(cfg, args) -> int:
-    from .reporting import build_report, plot_car_by_group, plot_surp_vs_car, regression_md, write_cases
+    from .reporting import (build_report, plot_car_by_group, plot_permutation, plot_placebo, plot_surp_vs_car,
+                            regression_md, write_cases)
+    from .robustness import run_robustness
     from .validate import DataValidationError
 
     tables = _load_tables(cfg, args.source)
@@ -191,6 +199,7 @@ def cmd_report(cfg, args) -> int:
     except DataValidationError as e:
         print(e, file=sys.stderr)
         return 1
+    rob = None if args.skip_checks else run_robustness(res, tables, cfg)
     out = cfg.path("output")
     out.mkdir(parents=True, exist_ok=True)
     for name in ("events", "estimation", "abnormal_returns", "car", "car_tests",
@@ -202,8 +211,21 @@ def cmd_report(cfg, args) -> int:
     plot_car_by_group(res["car_paths"], model, out / "figures" / "car_by_group.png")
     plot_surp_vs_car(res["table"], res["groups"], out / "figures" / "surp_vs_car.png", winsor)
     cases = write_cases(res["table"], res["abnormal_returns"], res["paradox"]["event_id"], out / "cases", cfg)
-    report = build_report(res, cfg, out)
+    if rob is not None:
+        for name in ("placebo", "permutation", "robustness"):
+            write_table(rob[name], out / f"{name}.csv", name)
+        plot_placebo(rob["placebo_car"], rob["placebo_events"], res["car"], res["events"], model,
+                     out / "figures" / "placebo_vs_events.png")
+        b1 = rob["permutation"].set_index("statistic").loc["b1_full"]
+        plot_permutation(rob["perm_b1"], float(b1["real"]), float(b1["p_value"]), out / "figures" / "permutation_b1.png")
+    report = build_report(res, cfg, out, rob)
     print(regression_md(res["regression"]))
+    if rob is not None:
+        from .reporting import placebo_md, robustness_md
+
+        print("\nPlacebo:\n" + placebo_md(rob["placebo"]))
+        print(f"Критерий placebo (ТЗ 7): {'выполнен' if rob['placebo_passed'] else 'НЕ выполнен'}")
+        print("\nУстойчивость:\n" + robustness_md(rob["robustness"]))
     print(f"\nКарточек «парадоксов»: {len(cases)} (output/cases/)")
     print(f"Отчёт: {report}")
     return 0
@@ -227,6 +249,25 @@ def cmd_case(cfg, args) -> int:
         return 2
     print(path.read_text(encoding="utf-8"))
     print(f"Карточка: {path}")
+    return 0
+
+
+def cmd_headline(cfg, args) -> int:
+    from .headline import EXPECTED, compute_headline, write_expected
+    from .robustness import run_robustness
+    from .validate import DataValidationError
+
+    tables = _load_tables(cfg, "snapshot")
+    try:
+        res = run_analysis(tables, cfg)
+    except DataValidationError as e:
+        print(e, file=sys.stderr)
+        return 1
+    h = compute_headline(res, run_robustness(res, tables, cfg), cfg)
+    print(json.dumps(h, indent=2, ensure_ascii=False))
+    if args.write:
+        write_expected(h)
+        print(f"Записано: {EXPECTED}. Проверьте diff перед коммитом: каждое изменение числа надо объяснить.")
     return 0
 
 
@@ -258,7 +299,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("report", help="этап 3: сюрприз, группы, регрессия, отчёт и карточки")
     r.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
+    r.add_argument("--skip-checks", action="store_true", help="без этапа 4 (placebo, перестановки, устойчивость)")
     r.set_defaults(func=cmd_report)
+
+    h = sub.add_parser("headline", help="ключевые числа результата (для регрессионных тестов)")
+    h.add_argument("--write", action="store_true", help="сохранить в tests/expected/headline.json")
+    h.set_defaults(func=cmd_headline)
 
     c = sub.add_parser("case", help="карточка одного события, например: case NVDA 2024-08-28")
     c.add_argument("ticker")

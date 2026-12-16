@@ -5,20 +5,31 @@ Event study реакции акций США на квартальную отч�
 прибыли как таковой. Курсовой проект «Программирование для финансистов» (ВШЭ).
 
 Полное ТЗ: [Claude Doc](https://claude.ai/artifact/3v3mhEUzAoTzygrChpAkWT).
-Решения и их причины: [PROJECT.md](PROJECT.md). Правила для ИИ-агентов: [AGENTS.md](AGENTS.md).
+Решения, альтернативы и ограничения: [PROJECT.md](PROJECT.md). Как использовали ИИ: [AI_LOG.md](AI_LOG.md).
+Правила для ИИ-агентов: [AGENTS.md](AGENTS.md).
 
-## Статус
+## Главное за минуту
 
-| Этап | Содержание | Статус |
+30 компаний S&P 500 (6 секторов), 600 квартальных отчётов 2021–2025, market model на [−250; −11],
+CAR в окне [0; +1]. Все числа — со снимка `data/snapshot/` командой `python -m src.main report`.
+
+| Вопрос | Ответ | Число |
 |---|---|---|
-| 1 | Каркас, конфиг, загрузка данных, проверки данных, тесты | **готов (v0.1)**, снимок: 600 событий, 30 тикеров |
-| 2 | День 0, market model, AR/CAR, тесты значимости, эталон в Excel | **готов (v0.2)** |
-| 3 | Характеристики отчёта (SEC XBRL), регрессия CAR, отчёт и карточки | **готов** (тег v0.3 — после слияния PR) |
-| 4 | Placebo, устойчивость, регрессионные тесты, документация | — |
+| RQ1. Реагирует ли цена на сюрприз? | да | CAR верхней трети сюрприза +1,04%, нижней −1,30%, разница +2,34 п.п. (t = 4,66) |
+| RQ2. Сюрприз или рост прибыли? | сюрприз | b₁ = 3,71 (t = 4,34, кластеры по неделям); рост выручки и прибыли незначимы |
+| RQ3. Добавляют ли маржа и выручка? | нет | R²: только сюрприз 0,076, всё вместе 0,079 |
+| RQ4. Есть ли дрейф после отчёта? | нет | CAR [+2; +20] верхняя − нижняя +0,81 п.п., p = 0,23 |
+| RQ5. «Прибыль выросла, цена упала» объясняется сюрпризом или маржой? | нет | только 7 из 49 случаев |
+| Placebo на 3000 случайных датах | метод не находит эффект там, где его нет | средний CAR −0,07 п.п. (p = 0,09), «значимых» 5,1% |
+| Перестановочный тест (1000 раз) | связь не случайна | p = 0,002 для b₁, p = 0,001 для разницы третей |
+| Устойчивость | вывод тот же в 12 из 12 вариантов с SURP | SPY / market-adjusted / отраслевой ETF × окна [0; +1] и [−1; +1], без винзоризации, подвыборки |
 
-## Установка
+Связь, а не причинность: прогноз компании (guidance) и консенсус по выручке в бесплатных данных
+недоступны (см. «Ограничения» в PROJECT.md).
 
-Нужен Python 3.11 или новее.
+## Воспроизвести с нуля (без интернета и без ключей)
+
+Нужен Python 3.11 или новее (проверено на 3.13). Всё считается со снимка данных, который лежит в git.
 
 ```bash
 git clone https://github.com/misobid0git/earnings-analyzer.git
@@ -26,10 +37,47 @@ cd earnings-analyzer
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest                   # все тесты работают без интернета
+python -m pytest                   # 229 тестов, ~45 секунд, без сети
+python -m src.main report          # все таблицы, графики и отчёт, ~20 секунд
 ```
 
-## Ключи и контакты (файл .env)
+Результат — `output/report.md` (открывается в любом редакторе Markdown или на GitHub),
+графики в `output/figures/`, карточки событий в `output/cases/`, таблицы в `output/*.csv`.
+Повторный запуск даёт побайтно те же файлы: случайные числа (placebo, перестановки)
+идут от фиксированного `robustness.seed` в `config.yaml`.
+
+Ключевые числа зафиксированы в `tests/expected/headline.json`; `tests/test_headline.py` падает,
+если код, конфиг или данные сдвинули результат. Проверить у себя: `python -m src.main headline`.
+
+## Сценарий демо (защита)
+
+```bash
+python -m src.main report                 # весь расчёт: event study → сюрприз → группы → регрессия → проверки
+python -m src.main case NVDA 2024-08-28   # карточка: EPS выше консенсуса, прибыль +168%, а CAR −7,7%
+python -m src.main case ORCL 2025-12-10   # ещё один «парадокс»: CAR −14,2%
+```
+
+Эталон для ручной проверки: `tests/fixtures/reference_event/` — то же событие NVDA, посчитанное формулами
+Excel ([docs/reference_example.md](docs/reference_example.md)).
+
+## Все команды
+
+| Команда | Что делает | Нужен интернет |
+|---|---|---|
+| `python -m src.main report` | event study, сюрприз и рост из XBRL, группы, регрессия, карточки, placebo, перестановки, устойчивость → `output/` | нет |
+| `python -m src.main report --skip-checks` | то же без этапа 4 (быстрее) | нет |
+| `python -m src.main case TICKER ГГГГ-ММ-ДД` | карточка одного события | нет |
+| `python -m src.main event-study` | только этап 2: день 0, AR/CAR, тесты значимости | нет |
+| `python -m src.main headline [--write]` | ключевые числа; `--write` обновляет эталон регрессионных тестов | нет |
+| `python -m src.main validate --source snapshot` | проверки качества данных снимка | нет |
+| `python -m src.main download [--refresh]` | скачать данные заново (кэш в `data/raw/`) | да, ключи |
+| `python -m src.main validate` | проверить скачанное (`data/processed/`) | нет |
+| `python -m src.main snapshot --note "..."` | заморозить проверенные данные в `data/snapshot/` | нет |
+| `python -m src.main check-av AAPL` | какие поля отдаёт Alpha Vantage EARNINGS | да, ключ |
+
+Любую команду со снимка можно запустить на свежих данных: `--source processed`.
+
+## Обновить данные (нужны ключи)
 
 ```bash
 cp .env.example .env
@@ -46,57 +94,55 @@ cp .env.example .env
 
 `.env` в `.gitignore`: ключи никогда не попадают в git и не печатаются в лог.
 
-## Запуск (этап 1)
-
 ```bash
-python -m src.main check-av AAPL      # какие поля реально отдаёт Alpha Vantage EARNINGS
-python -m src.main download           # скачать всё (кэш в data/raw/) → data/processed/*.csv
-python -m src.main validate           # проверки данных → output/data_quality_report.csv
-python -m src.main snapshot --note "первая загрузка"   # заморозить в data/snapshot/ (в git)
-python -m src.main validate --source snapshot          # проверить снимок
+python -m src.main download                       # → data/processed/*.csv, лог в output/run.log
+python -m src.main validate                       # → output/data_quality_report.csv
+python -m src.main snapshot --note "что изменилось"
+python -m src.main headline --write               # пересчитать эталон чисел; diff объяснить в PROJECT.md
+python -m pytest
 ```
 
-`download --refresh` игнорирует кэш и скачивает заново. Лог каждого запуска — в `output/run.log`.
-
-`snapshot` не создаёт снимок, если в данных есть ошибки уровня `error`: сначала
-надо разобраться с ними (см. `output/data_quality_report.csv`).
-
-## Запуск (этап 2): event study
-
-```bash
-python -m src.main event-study                       # со снимка data/snapshot/ (без интернета)
-python -m src.main event-study --source processed    # со свежей загрузки data/processed/
-```
-
-Сначала прогоняются проверки данных (при ошибках расчёт останавливается), затем:
-
-1. `events.py` — день 0 по времени отчёта (post-market → следующий торговый день),
-   сверка времени с 8-K, исключения;
-2. `metrics.py` — market model на окне [−250; −11] и market-adjusted, AR по дням [−5; +20],
-   CAR по окнам [0; +1], [−1; +1], [−5; −2], [+2; +20];
-3. `stats.py` — t-тест, тест знаков, Уилкоксон, BMP для среднего CAR.
-
-Результат — в `output/`: `events.csv` (день 0, статус и причина исключения),
-`estimation.csv` (α, β, σ), `abnormal_returns.csv`, `car.csv`, `car_tests.csv`.
-Как устроены эталонные примеры — [docs/reference_example.md](docs/reference_example.md).
+`snapshot` не создаёт снимок, если в данных есть ошибки уровня `error`.
+Текущий снимок: консенсус для 25 тикеров из Alpha Vantage, для 5 тикеров энергетики (XOM, CVX, COP, SLB, EOG) —
+из yfinance (в день первой загрузки кончился дневной лимит Alpha Vantage). Вариант «только Alpha Vantage»
+есть в проверках устойчивости: вывод тот же.
 
 ## Откуда данные
 
 | Что | Основной источник | Резерв |
 |---|---|---|
 | Даты отчётов, EPS факт и консенсус | Alpha Vantage `EARNINGS` | yfinance `get_earnings_dates` |
-| Время публикации (до/после торгов) | Alpha Vantage `reportTime`, если есть; иначе время приёма формы 8-K Item 2.02 в SEC | yfinance (время в дате отчёта) |
-| Выручка, чистая прибыль, EPS (GAAP) | SEC EDGAR XBRL `companyfacts` | — |
+| Время публикации (до/после торгов) | Alpha Vantage `reportTime`, сверка со временем приёма формы 8-K Item 2.02 в SEC (при расхождении верим 8-K) | yfinance |
+| Выручка, чистая прибыль (GAAP) | SEC EDGAR XBRL `companyfacts` | — |
 | Цены (скорректированное закрытие) | yfinance | Stooq |
-| Бенчмарк | SPY; отраслевые SPDR ETF (XLK, XLF, XLV, XLP, XLY, XLI, XLE) | — |
+| Бенчмарк | SPY; отраслевые SPDR ETF (XLK, XLF, XLV, XLP, XLY, XLI, XLE) для проверки устойчивости | — |
 
-Выборка (30 компаний, 2021–2025) и окна заданы в [config.yaml](config.yaml).
+Выборка (30 компаний, 2021–2025), окна, пороги и seed заданы в [config.yaml](config.yaml).
+
+## Как устроен расчёт
+
+```
+download → validate → snapshot                     (этап 1: data.py, validate.py, snapshot.py)
+   → events → metrics → stats                       (этап 2: день 0, AR/CAR, t / знаки / Уилкоксон / BMP)
+   → fundamentals → stats → reporting               (этап 3: SURP, рост из XBRL, группы, регрессия, отчёт)
+   → robustness → headline                          (этап 4: placebo, перестановки, устойчивость, эталон чисел)
+```
+
+1. `events.py` — день 0 по времени отчёта (post-market → следующий торговый день), сверка с 8-K, исключения.
+2. `metrics.py` — market model (SPY) на [−250; −11], market-adjusted и market model с отраслевым ETF;
+   AR по дням [−5; +20]; CAR по окнам [0; +1], [−1; +1], [−5; −2], [+2; +20].
+3. `fundamentals.py` — квартальные выручка и прибыль из XBRL (первое раскрытие, Q4 = год − 3 квартала),
+   рост г/г, маржа, SURP = (EPS − консенсус) / P(−2), запасной SUE = (EPS − EPS год назад) / P(−2).
+4. `stats.py` — тесты среднего CAR, трети сюрприза и beat/miss, кривые CAR, регрессия CAR с FE квартала
+   и ошибками, кластеризованными по неделе отчёта.
+5. `robustness.py` — placebo на случайных датах, перестановочный тест, сетка устойчивости.
+6. `reporting.py` — `output/report.md`, графики, карточки «прибыль выросла, цена упала».
 
 ## Структура
 
 ```
 earnings-analyzer/
-├── config.yaml          # тикеры, сектора, даты, окна, пороги проверок
+├── config.yaml          # тикеры, сектора, даты, окна, пороги, seed
 ├── requirements.txt     # версии зафиксированы
 ├── .env.example         # шаблон для ключей (.env — в .gitignore)
 ├── src/
@@ -105,41 +151,25 @@ earnings-analyzer/
 │   ├── data.py          # загрузка + кэш + парсеры (Alpha Vantage, yfinance, Stooq, SEC)
 │   ├── validate.py      # проверки качества данных
 │   ├── snapshot.py      # замороженный снимок с хешами SHA-256
-│   ├── main.py          # командная строка
-│   ├── events.py        # день 0, сверка времени с 8-K, исключения (этап 2)
-│   ├── metrics.py       # market model, market-adjusted, AR, CAR (этап 2)
-│   ├── stats.py         # t-тест, знаков, Уилкоксон, BMP (этап 2)
-│   └── fundamentals.py, reporting.py   # этапы 3–4
-├── tests/               # pytest; fixtures/ — синтетические ответы API и эталон в Excel
+│   ├── events.py        # день 0, сверка времени с 8-K, исключения
+│   ├── metrics.py       # модели нормальной доходности, AR, CAR
+│   ├── fundamentals.py  # кварталы из XBRL, рост, маржа, SURP / SUE
+│   ├── stats.py         # тесты значимости, группы, регрессия с кластерами
+│   ├── robustness.py    # placebo, перестановки, устойчивость
+│   ├── headline.py      # ключевые числа для регрессионных тестов
+│   ├── reporting.py     # отчёт, графики, карточки
+│   └── main.py          # командная строка
+├── tests/               # pytest; fixtures/ — синтетика в формате API и эталон в Excel; expected/ — эталон чисел
 ├── scripts/             # make_reference_xlsx.py — построить эталонную книгу Excel
 ├── docs/                # reference_example.md — эталоны, посчитанные вручную
 ├── data/
 │   ├── raw/             # кэш API (не в git)
 │   ├── processed/       # собранные таблицы (не в git)
 │   └── snapshot/        # замороженный набор данных (в git)
-└── output/              # отчёты и лог (не в git)
+└── output/              # отчёты, графики и лог (не в git, пересоздаются командой report)
 ```
 
-## Таблицы (контракты)
-
-Колонки и типы каждой таблицы зафиксированы в [src/schemas.py](src/schemas.py):
-
-* `earnings` — ticker, fiscal_date_ending, report_date, report_time
-  (pre-market / intraday / post-market / unknown), report_time_source, eps_reported,
-  eps_estimated, eps_surprise, eps_surprise_pct, source;
-* `prices` — date, ticker, close, adj_close, volume, source;
-* `fundamentals` — сырые факты XBRL: ticker, cik, concept (revenue / net_income /
-  eps_diluted), tag, unit, start, end, val, fy, fp, form, filed, accn;
-* `filings_8k` — формы 8-K с Item 2.02: ticker, cik, accession, filing_date,
-  acceptance_datetime, items, report_time;
-* `data_quality_report` — check, table, severity (error / warning / info), ticker, key, detail;
-* `events` — event_id, ticker, fiscal_date_ending, report_date, report_time, report_time_source,
-  time_check_8k (match / conflict / no_8k / unknown), day0, main_start, main_end, status, exclusion_reason;
-* `estimation` — event_id, ticker, model, alpha, beta, sigma, n_obs, r2, est_first, est_last, mkt_mean, mkt_ss;
-* `abnormal_returns` — event_id, ticker, model, rel_day, date, ret, mkt_ret, expected_ret, ar;
-* `car` — event_id, ticker, model, window, start, end, car, car_sd, scar, n_days;
-* `car_tests` — model, window, start, end, n, mean, median, sd, t_stat, p_t, share_pos, p_sign,
-  p_wilcoxon, bmp_t, p_bmp.
+Колонки и типы каждой таблицы зафиксированы в [src/schemas.py](src/schemas.py).
 
 ## Тесты
 
@@ -147,45 +177,24 @@ earnings-analyzer/
 python -m pytest
 ```
 
-Тесты не ходят в сеть. Что проверяется на этапе 1:
+229 тестов, без сети. Что проверяется:
 
-* парсеры всех источников на синтетических ответах в формате API (`tests/fixtures/`);
-* правило «до/во время/после торгов» на границах 09:30 и 16:00;
-* кэш: повторный запуск не ходит в сеть, ответ «лимит исчерпан» не кэшируется;
-* полная загрузка из готового кэша без сети;
-* проверки данных: чистые данные проходят, а дубль события, цена ×100, перепутанные
-  даты, отрицательная выручка, нет бенчмарка — ловятся;
-* снимок: повреждение файла после снимка обнаруживается по хешу.
+* **Данные (этап 1):** парсеры всех источников на синтетике в формате API; правило «до/после торгов» на
+  границах 09:30 и 16:00; кэш; проверки данных ловят дубль события, цену ×100, перепутанные даты,
+  отрицательную выручку, нет бенчмарка; порча снимка ловится по хешу.
+* **Event study (этап 2):** день 0 (пятница → понедельник, праздник, выходной); синтетика с известным
+  ответом (β = 1,5, скачок +5% в день 0 → AR₀ ≈ 5%); ручной эталон и эталон NVDA в Excel совпадают
+  до 10⁻¹⁰; должны «упасть»: сдвинутый день 0, повтор цены, дыра в календаре бенчмарка.
+* **Анализ (этап 3):** кварталы XBRL сверены с пресс-релизами AAPL и NVDA; регрессия с кластерами
+  сверена со statsmodels до 10⁻⁸; группы, карточки, «парадоксы».
+* **Проверки метода (этап 4):** отраслевая модель с ETF = SPY совпадает с market model; placebo-даты
+  не ближе 20 торговых дней к отчётам и воспроизводятся по seed; перестановочный тест даёт минимальный
+  p при сильной связи и большой p без связи; **регрессионные тесты**: ключевые числа на снимке совпадают
+  с `tests/expected/headline.json`.
 
-Этап 2:
+## Ограничения
 
-* день 0: pre-market / intraday / post-market, пятница → понедельник, праздник 4 июля,
-  отчёт в выходной, время неизвестно → окно [−1; +1];
-* сверка времени с 8-K: расхождение → время 8-K и пометка `conflict`;
-* синтетика из ТЗ 5.1: β = 1,5 ± 0,05, скачок +5% в день 0 → AR₀ ≈ 5%;
-* ручной эталон (5 дней, ровные числа) и реальный эталон NVDA 28.08.2024 в Excel —
-  совпадение до 10⁻¹⁰;
-* тесты знаков, Уилкоксона и t-тест на примерах с ответом из таблиц;
-* должны «упасть»: сдвинутый день 0, сдвиг рынка на день, повтор события или цены,
-  неположительная цена, дыра в календаре бенчмарка; короткая история и пропуск цены
-  в окне [−1; +20] исключают событие с причиной, а не заполняются.
-
-## Запуск (этап 3): сюрприз, группы, регрессия, отчёт
-
-```bash
-python -m src.main report                 # со снимка: всё ниже за ~10 секунд
-python -m src.main case NVDA 2024-08-28   # карточка одного события (сценарий демо)
-```
-
-`report` прогоняет event study этапа 2 и затем:
-
-1. `fundamentals.py` — квартальные выручка и прибыль из SEC XBRL (первое раскрытие, Q4 = год − 3 квартала),
-   рост г/г, изменение маржи, SURP = (EPS − консенсус) / P(−2) и запасной SUE;
-2. `stats.py` — CAR по третям сюрприза и по beat/miss (t, знаки, Уилкоксон, BMP, разница групп),
-   кривые среднего CAR с дня −5 по +20, регрессия CAR на сюрприз и рост с FE квартала
-   и ошибками, кластеризованными по неделе отчёта;
-3. `reporting.py` — `output/report.md`, `output/figures/car_by_group.png`, `output/figures/surp_vs_car.png`,
-   карточки «прибыль выросла, цена упала» в `output/cases/`.
-
-Таблицы: `features.csv`, `group_tests.csv`, `car_paths.csv`, `regression.csv`, `surprise_checks.csv`
-(большие сюрпризы для ручной проверки). Повторный запуск со снимка даёт побайтно те же файлы.
+Кратко: связь, а не причинность; консенсус только по EPS (не по выручке и не прогноз компании);
+консенсус Alpha Vantage — non-GAAP, XBRL — GAAP; ошибка выжившего (30 крупных компаний, доживших
+до конца периода); дневные данные. Полный список с тем, что с каждым ограничением сделано, — в
+[PROJECT.md](PROJECT.md#ограничения).

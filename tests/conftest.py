@@ -40,6 +40,8 @@ SMALL_CONFIG = {
     "analysis": {"model": "market_model", "surprise_groups": 3, "path_days": [-5, 20], "winsorize": [0.01, 0.99],
                  "cluster": "report_week", "quarter_fe": True, "paradox_min_ni_growth": 0.20,
                  "paradox_max_car": -0.03, "case_notes": {}},
+    "robustness": {"seed": 1, "placebo_draws_per_event": 3, "placebo_min_distance": 20,
+                   "placebo_max_abs_mean": 0.003, "permutations": 50},
 }
 
 
