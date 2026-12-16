@@ -206,6 +206,50 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "r2": "float",
         "r2_adj": "float",
     },
+    # Placebo: CAR основного окна на случайных датах без отчётов против настоящих событий (этап 4, ТЗ 5.3).
+    "placebo": {
+        "sample": "str",               # placebo | events
+        "model": "str",                # market_model | market_adjusted | sector_model
+        "n": "int",
+        "mean": "float",
+        "sd": "float",
+        "t_stat": "float",
+        "p_t": "float",
+        "share_sig": "float",          # доля |SCAR| > 1,96 (без эффекта ≈ 5%)
+        "mean_abs": "float",           # средний |CAR|
+    },
+    # Перестановочный тест (этап 4, ТЗ 5.3).
+    "permutation": {
+        "statistic": "str",            # b1_full | high_minus_low
+        "real": "float",
+        "perm_mean": "float",
+        "perm_sd": "float",
+        "perm_q025": "float",
+        "perm_q975": "float",
+        "n_perm": "int",
+        "n_extreme": "int",            # перестановок с |stat*| ≥ |stat|
+        "p_value": "float",            # (1 + n_extreme) / (1 + n_perm)
+    },
+    # Проверки устойчивости: разница третей и b₁ в вариантах расчёта (этап 4, ТЗ 5.3).
+    "robustness": {
+        "variant": "str",
+        "model": "str",
+        "window": "str",               # main | event_wide
+        "surprise": "str",             # surprise (SURP, без консенсуса SUE) | sue
+        "sample": "str",               # all | consensus_only | alphavantage_only | sue_available | time_confirmed_8k | no_confounded
+        "winsor": "bool",
+        "n_events": "int",
+        "mean_high": "float",
+        "mean_low": "float",
+        "diff": "float",               # верхняя − нижняя треть
+        "t_diff": "float",
+        "p_diff": "float",
+        "n_reg": "int",
+        "b1": "float",                 # коэффициент при сюрпризе, полная регрессия
+        "t_b1": "float",
+        "p_b1": "float",
+        "robust": "bool",              # знак и значимость (5%) обоих выводов как в основном расчёте
+    },
     # Итог проверок данных.
     "data_quality_report": {
         "check": "str",

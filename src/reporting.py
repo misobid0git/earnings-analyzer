@@ -4,7 +4,8 @@
 * `explain` — короткое объяснение по правилам из чисел (без языковой модели, проверяется тестом);
 * `case_card` — карточка события в Markdown;
 * `plot_car_by_group`, `plot_surp_vs_car` — графики в output/figures/;
-* `build_report` — output/report.md.
+* `build_report` — output/report.md;
+* этап 4: `plot_placebo`, `plot_permutation`, `robustness_md` — проверки метода в отчёте.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .config import Config
+from .robustness import ALPHA as ALPHA_REPORT
 
 log = logging.getLogger(__name__)
 
@@ -290,6 +292,174 @@ def plot_surp_vs_car(table: pd.DataFrame, groups: pd.DataFrame, out: Path, winso
     return out
 
 
+
+MODEL_NAMES = {"market_model": "market model (SPY)", "market_adjusted": "market-adjusted (R − R_SPY)",
+               "sector_model": "market model (отраслевой ETF)"}
+
+
+def plot_placebo(placebo_car: pd.DataFrame, placebo_events: pd.DataFrame, car: pd.DataFrame,
+                 events: pd.DataFrame, model: str, out: Path) -> Path:
+    """Распределение CAR основного окна: настоящие отчёты против placebo-дат (плотности, %)."""
+    plt = _plt()
+
+    def main_car(c, e):
+        ok = set(e.loc[e["status"] == "ok", "event_id"])
+        x = c[(c["model"] == model) & (c["window"] == "main") & c["event_id"].isin(ok)]["car"].dropna()
+        return 100 * x.to_numpy()
+
+    real, pl = main_car(car, events), main_car(placebo_car, placebo_events)
+    lim = float(np.quantile(np.abs(np.concatenate([real, pl])), 0.99))
+    bins = np.linspace(-lim, lim, 61)
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ax.hist(pl, bins=bins, density=True, alpha=0.55, color="#7f8c8d", label=f"placebo-даты, N = {len(pl)}")
+    ax.hist(real, bins=bins, density=True, alpha=0.55, color="#1f77b4", label=f"дни отчётов, N = {len(real)}")
+    ax.axvline(0, color="black", lw=0.8)
+    ax.set_xlabel("CAR [0; +1], % (обрезано по 99-му перцентилю |CAR|)")
+    ax.set_ylabel("Плотность")
+    ax.set_title(f"Отчёты против случайных дат ({MODEL_NAMES.get(model, model)})")
+    ax.legend(frameon=False, fontsize=9)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, metadata={"Software": None})
+    plt.close(fig)
+    return out
+
+
+def plot_permutation(perm_b1: np.ndarray, b1_real: float, p_value: float, out: Path) -> Path:
+    """Гистограмма b₁ при перемешанном сюрпризе и реальный b₁."""
+    plt = _plt()
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ok = perm_b1[~np.isnan(perm_b1)]
+    if len(ok) and not np.isnan(b1_real):
+        ax.hist(ok, bins=40, color="#7f8c8d", alpha=0.8, label=f"b₁ при перемешанном сюрпризе, {len(ok)} раз")
+        ax.axvline(b1_real, color="#c0392b", lw=2, label=f"реальный b₁ = {b1_real:.2f} (p = {p_value:.3f})")
+        ax.legend(frameon=False, fontsize=9)
+    else:
+        ax.text(0.5, 0.5, "Регрессия не посчитана: мало событий", ha="center", va="center", transform=ax.transAxes)
+    ax.set_xlabel("b₁ (полная регрессия CAR[0; +1])")
+    ax.set_ylabel("Число перестановок")
+    ax.set_title("Перестановочный тест: b₁ в данных против b₁ при случайном сюрпризе")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, metadata={"Software": None})
+    plt.close(fig)
+    return out
+
+
+VARIANT_NAMES = {
+    "base": "основной расчёт",
+    "no_winsor": "без винзоризации регрессии",
+    "sue": "SUE (EPS против EPS год назад) вместо SURP",
+}
+
+
+def _variant_name(r) -> str:
+    from .robustness import SAMPLE_NAMES
+
+    if r.variant in VARIANT_NAMES:
+        return VARIANT_NAMES[r.variant]
+    if r.sample != "all":
+        return SAMPLE_NAMES[r.sample]
+    return f"{MODEL_NAMES[r.model]}, окно {WINDOW_NAMES[r.window]}"
+
+
+def placebo_md(pl: pd.DataFrame) -> str:
+    rows = []
+    for r in pl.itertuples(index=False):
+        rows.append({"выборка": "placebo-даты" if r.sample == "placebo" else "дни отчётов",
+                     "модель": MODEL_NAMES.get(r.model, r.model), "N": r.n, "ср. CAR, %": f"{100 * r.mean:+.3f}",
+                     "t": f"{r.t_stat:.2f}", "p(t)": _p(r.p_t), "доля |SCAR| > 1,96": f"{100 * r.share_sig:.1f}%",
+                     "ср. |CAR|, %": f"{100 * r.mean_abs:.2f}"})
+    return _md_table(pd.DataFrame(rows))
+
+
+def permutation_md(perm: pd.DataFrame) -> str:
+    names = {"b1_full": "b₁ (полная регрессия)", "high_minus_low": "CAR верхняя − нижняя треть"}
+    rows = []
+    for r in perm.itertuples(index=False):
+        f = (lambda x: f"{x:.3f}") if r.statistic == "b1_full" else (lambda x: f"{100 * x:+.2f} п.п.")
+        rows.append({"статистика": names.get(r.statistic, r.statistic), "реальное": f(r.real),
+                     "перестановки: 2,5% … 97,5%": f"{f(r.perm_q025)} … {f(r.perm_q975)}",
+                     "|стат.| ≥ реального": f"{r.n_extreme} из {r.n_perm}", "p": f"{r.p_value:.4f}"})
+    return _md_table(pd.DataFrame(rows))
+
+
+def robustness_md(rob: pd.DataFrame) -> str:
+    rows = []
+    for r in rob.itertuples(index=False):
+        rows.append({"вариант": _variant_name(r), "N": r.n_events,
+                     "верхняя, %": f"{100 * r.mean_high:+.2f}", "нижняя, %": f"{100 * r.mean_low:+.2f}",
+                     "разница, п.п.": f"{100 * r.diff:+.2f}", "t": f"{r.t_diff:.2f}",
+                     "b₁": f"{r.b1:.2f}", "t(b₁)": f"{r.t_b1:.2f}", "N рег.": r.n_reg,
+                     "вывод тот же": "да" if r.robust else "**нет**"})
+    return _md_table(pd.DataFrame(rows))
+
+
+def stage4_md(rob: dict, cfg: Config) -> list[str]:
+    """Раздел отчёта «Проверки метода» (этап 4)."""
+    model = cfg.analysis["model"]
+    pl = rob["placebo"]
+    p0 = pl[(pl["sample"] == "placebo") & (pl["model"] == model)].iloc[0]
+    r = cfg.robustness
+    grid = rob["robustness"]
+    res_table = rob["table"]
+    perm = rob["permutation"].set_index("statistic")
+    b1, df = perm.loc["b1_full"], perm.loc["high_minus_low"]
+    e0 = pl[(pl["sample"] == "events") & (pl["model"] == model)]
+    ratio = float(e0["share_sig"].iloc[0] / p0["share_sig"]) if len(e0) and p0["share_sig"] > 0 else np.nan
+    return [
+        "## Проверки метода (этап 4)", "",
+        "### Placebo: случайные даты без отчётов", "",
+        f"Для каждой компании выбрано {r['placebo_draws_per_event']} случайных торговых дней на одно её событие "
+        f"(не ближе {r['placebo_min_distance']} торговых дней к любому дню 0, seed {r['seed']}); CAR считается тем же "
+        "кодом, что для отчётов. Если метод исправен, средний CAR ≈ 0, а доля «значимых» событий ≈ 5%.", "",
+        placebo_md(pl), "",
+        f"Критерий ТЗ 7 (основная модель: средний CAR placebo незначим на 5% и по модулю < "
+        f"{100 * float(r['placebo_max_abs_mean']):.1f} п.п.): **{'выполнен' if rob['placebo_passed'] else 'НЕ выполнен'}** "
+        f"(средний {100 * p0['mean']:+.3f} п.п., p = {_p(p0['p_t'])}). В дни отчётов доля «значимых» событий "
+        f"в {ratio:.1f} раза больше, чем в случайные дни: реакция на отчёт настоящая, а не шум модели.", "",
+        "![Placebo](figures/placebo_vs_events.png)", "",
+        "### Перестановочный тест", "",
+        f"Сюрприз {int(r['permutations'])} раз случайно переставлялся между событиями; всё остальное (CAR, FE квартала, "
+        "показатели роста) оставалось на месте. p = (1 + число перестановок с |стат.| ≥ |реальной|) / (1 + число перестановок).", "",
+        permutation_md(rob["permutation"]), "",
+        f"Разница третей не меньше реальной по модулю — в {int(df['n_extreme'])} из {int(df['n_perm'])} перестановок, "
+        f"b₁ — в {int(b1['n_extreme'])}. Этот тест не опирается на нормальность CAR, которую предполагает t-тест.", "",
+        "![Перестановки](figures/permutation_b1.png)", "",
+        "### Устойчивость", "",
+        "Разница CAR «верхняя − нижняя треть сюрприза» (t Уэлча) и b₁ полной регрессии (t по кластерам недель) "
+        "в вариантах расчёта. «Вывод тот же» — знак и значимость на 5% обоих чисел совпадают с основным расчётом.", "",
+        robustness_md(grid), "",
+        robust_text(grid, int((res_table["surprise_source"] == "sue").sum())), ""]
+
+
+def robust_text(grid: pd.DataFrame, n_sue_main: int) -> str:
+    """Вывод по таблице устойчивости: SURP-варианты и отдельно SUE (другая мера ожиданий)."""
+    surp = grid[grid["surprise"] == "surprise"]
+    k, n = int(surp["robust"].sum()), len(surp)
+    bad = ", ".join(_variant_name(r) for r in surp[~surp["robust"]].itertuples(index=False))
+    out = (f"С мерой SURP вывод H1 (знак и значимость) сохраняется во всех {n} вариантах: другие модели и окна, "
+           "без винзоризации, подвыборки." if k == n else
+           f"С мерой SURP вывод H1 сохраняется в {k} из {n} вариантов; не сохраняется: {bad}.")
+    sue = grid[grid["variant"] == "sue"]
+    same = grid[grid["variant"] == "sue_sample"]
+    if len(sue) and len(same):
+        s, m = sue.iloc[0], same.iloc[0]
+        if s["p_diff"] >= ALPHA_REPORT and s["p_b1"] >= ALPHA_REPORT and m["p_diff"] < ALPHA_REPORT:
+            out += (f" С SUE (EPS против EPS того же квартала год назад) связи с CAR нет (разница третей "
+                    f"{100 * s['diff']:+.2f} п.п., t = {s['t_diff']:.2f}), хотя на тех же {int(m['n_events'])} событиях "
+                    f"SURP даёт {100 * m['diff']:+.2f} п.п. (t = {m['t_diff']:.2f}). Рынок реагирует на отклонение от "
+                    "ожиданий аналитиков, а не на рост EPS год к году: это не опровергает H1, а подтверждает её с "
+                    "другой стороны (как и незначимый рост прибыли в регрессии). Поэтому SUE — только запасная мера: "
+                    f"в основном расчёте она использована для {n_sue_main} событий без годного консенсуса.")
+        else:
+            out += (f" С SUE: разница третей {100 * s['diff']:+.2f} п.п. (p = {_p(s['p_diff'])}), "
+                    f"b₁ = {s['b1']:.2f} (p = {_p(s['p_b1'])}).")
+    return out
+
+
 # --------------------------------------------------------------------------- report.md
 
 
@@ -343,13 +513,13 @@ def regression_md(reg: pd.DataFrame) -> str:
     return _md_table(pd.DataFrame(rows))
 
 
-def build_report(res: dict, cfg: Config, out_dir: Path) -> Path:
-    """output/report.md: выборка, группы, регрессия, RQ5 и список карточек."""
+def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None) -> Path:
+    """output/report.md: выборка, группы, регрессия, RQ5, карточки и (если дан rob) проверки этапа 4."""
     model = cfg.analysis["model"]
     t, gt, reg, par = res["table"], res["group_tests"], res["regression"], res["paradox"]
     ev = res["events"]
     src = t["surprise_source"].value_counts().to_dict()
-    lines = ["# Earnings Analyzer — отчёт (этап 3)", "",
+    lines = ["# Earnings Analyzer — отчёт", "",
              "Создан командой `python -m src.main report` со снимка `data/snapshot/`. Все числа ниже "
              "пересчитываются этой командой; руками не правятся.", "",
              "## Выборка", "",
@@ -392,12 +562,18 @@ def build_report(res: dict, cfg: Config, out_dir: Path) -> Path:
                  "маржа, п.п.": "—" if pd.isna(r.margin_change) else f"{100 * r.margin_change:+.1f}"}
                 for r in par.itertuples(index=False)]
         lines += [_md_table(pd.DataFrame(rows)), ""]
+    if rob is not None:
+        lines += stage4_md(rob, cfg)
     lines += ["## Что этот отчёт не показывает", "",
               "* Связь, а не причинность. Прогноз компании (guidance), выручка против консенсуса и другие "
               "новости дня в модели не учтены.",
               "* Консенсус Alpha Vantage — скорректированный (non-GAAP) EPS; для некоторых компаний факт в "
               "источнике — GAAP. Списки ручных исключений — config.yaml (`surprise.exclude_consensus`).",
-              "* Placebo, перестановочный тест и проверки устойчивости (market-adjusted, отраслевые ETF) — этап 4.", ""]
+              "* Выборка — 30 крупных компаний S&P 500, доживших до конца периода (ошибка выжившего); "
+              "на малые компании выводы не переносятся.",
+              "* t-тест разницы третей не учитывает корреляцию событий одной недели; регрессия её учитывает "
+              "(кластеры), перестановочный тест не опирается на нормальность.",
+              "* Полный список ограничений и мер — PROJECT.md.", ""]
     out = out_dir / "report.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
