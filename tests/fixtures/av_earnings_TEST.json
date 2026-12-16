@@ -1,0 +1,12 @@
+{
+    "symbol": "TEST",
+    "annualEarnings": [
+        {"fiscalDateEnding": "2023-12-31", "reportedEPS": "5.10"}
+    ],
+    "quarterlyEarnings": [
+        {"fiscalDateEnding": "2024-03-31", "reportedDate": "2024-04-25", "reportedEPS": "1.50", "estimatedEPS": "1.40", "surprise": "0.10", "surprisePercentage": "7.1429", "reportTime": "post-market"},
+        {"fiscalDateEnding": "2023-12-31", "reportedDate": "2024-01-30", "reportedEPS": "1.30", "estimatedEPS": "1.35", "surprise": "-0.05", "surprisePercentage": "-3.7037", "reportTime": "pre-market"},
+        {"fiscalDateEnding": "2023-09-30", "reportedDate": "2023-10-26", "reportedEPS": "1.25", "estimatedEPS": "1.20", "surprise": "0.05", "surprisePercentage": "4.1667"},
+        {"fiscalDateEnding": "2023-06-30", "reportedDate": "2023-07-27", "reportedEPS": "1.10", "estimatedEPS": "None", "surprise": "0", "surprisePercentage": "None"}
+    ]
+}

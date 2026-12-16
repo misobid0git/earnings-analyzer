@@ -1,0 +1,29 @@
+{
+  "created_utc": "2026-12-16T13:12:03Z",
+  "code_version": "0.1.0",
+  "python": "3.13.18",
+  "pandas": "3.0.5",
+  "note": "first download, AV for 25 tickers",
+  "tables": {
+    "earnings": {
+      "file": "earnings.csv",
+      "rows": 600,
+      "sha256": "2da3c613fea67f45e5d9e9032162bc3f38a068881d4083267c2a0fdbc7554eb8"
+    },
+    "prices": {
+      "file": "prices.csv",
+      "rows": 62054,
+      "sha256": "c0922c7a4076342493339600bd177142c5c0b1932100be47658a50a2ccd7357a"
+    },
+    "fundamentals": {
+      "file": "fundamentals.csv",
+      "rows": 9768,
+      "sha256": "689c3805a0ef6f4143e54fd4901b8bc0cfddeaa367fcc5e9f55b5b1212b9f12b"
+    },
+    "filings_8k": {
+      "file": "filings_8k.csv",
+      "rows": 934,
+      "sha256": "275e2f65cf233f88ca29eef188fa113bb6962e7b9c6c1aea202553cab37d4108"
+    }
+  }
+}

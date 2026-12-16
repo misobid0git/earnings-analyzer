@@ -1,0 +1,91 @@
+# Earnings Analyzer — конфигурация (этап 1).
+# ВНИМАНИЕ: выборка, период и окна — предположения из ТЗ (раздел 3.2),
+# команда ещё не утвердила их. Менять только здесь, до расчёта результатов,
+# и записывать изменение в PROJECT.md (журнал решений).
+
+sample:
+  start_date: "2021-01-01"   # отчёты с этой даты (включительно)
+  end_date: "2025-12-31"     # по эту дату (включительно)
+  # Цены грузим с запасом: 250 торговых дней оценочного окна до первого события
+  # (~13 месяцев) и 20 дней дрейфа после последнего.
+  price_start: "2019-10-01"
+  price_end: "2026-03-31"
+
+benchmark: SPY
+
+# 30 компаний S&P 500, по 5 в 6 секторах. etf — отраслевой SPDR ETF для проверки устойчивости.
+# cik (необязательно) — явный CIK SEC, если автоматический поиск по тикеру даёт не того эмитента.
+companies:
+  # Технологии
+  - {ticker: AAPL, sector: Technology, etf: XLK}
+  - {ticker: MSFT, sector: Technology, etf: XLK}
+  - {ticker: NVDA, sector: Technology, etf: XLK}
+  - {ticker: ORCL, sector: Technology, etf: XLK}
+  - {ticker: ADBE, sector: Technology, etf: XLK}
+  # Финансы
+  - {ticker: JPM, sector: Financials, etf: XLF}
+  - {ticker: BAC, sector: Financials, etf: XLF}
+  - {ticker: GS, sector: Financials, etf: XLF}
+  - {ticker: MS, sector: Financials, etf: XLF}
+  - {ticker: WFC, sector: Financials, etf: XLF}
+  # Здравоохранение
+  - {ticker: JNJ, sector: Health Care, etf: XLV}
+  - {ticker: PFE, sector: Health Care, etf: XLV}
+  - {ticker: UNH, sector: Health Care, etf: XLV}
+  - {ticker: MRK, sector: Health Care, etf: XLV}
+  - {ticker: ABT, sector: Health Care, etf: XLV}
+  # Потребительский сектор
+  - {ticker: WMT, sector: Consumer, etf: XLP}
+  - {ticker: PG, sector: Consumer, etf: XLP}
+  - {ticker: KO, sector: Consumer, etf: XLP}
+  - {ticker: HD, sector: Consumer, etf: XLY}
+  - {ticker: MCD, sector: Consumer, etf: XLY}
+  # Промышленность
+  - {ticker: CAT, sector: Industrials, etf: XLI}
+  - {ticker: HON, sector: Industrials, etf: XLI}
+  - {ticker: UNP, sector: Industrials, etf: XLI}
+  - {ticker: DE, sector: Industrials, etf: XLI}
+  - {ticker: LMT, sector: Industrials, etf: XLI}
+  # Энергетика
+  # XOM: в 2026 г. создана новая холдинговая компания (CIK 2115436, форма 8-K12B) без истории;
+  # таблица тикеров SEC отдаёт её CIK. История 2019–2025 — у прежнего эмитента, CIK 34088.
+  - {ticker: XOM, sector: Energy, etf: XLE, cik: 34088}
+  - {ticker: CVX, sector: Energy, etf: XLE}
+  - {ticker: COP, sector: Energy, etf: XLE}
+  - {ticker: SLB, sector: Energy, etf: XLE}
+  - {ticker: EOG, sector: Energy, etf: XLE}
+
+# Окна в торговых днях относительно дня 0 (используются с этапа 2).
+windows:
+  estimation: [-250, -11]
+  min_estimation_obs: 120
+  event_main: [0, 1]
+  event_wide: [-1, 1]
+  pre_event: [-5, -2]
+  drift: [2, 20]
+
+# Пороги проверок данных (ТЗ, раздел 5.2).
+validation:
+  max_report_lag_days: 100        # отчёт не позже чем через 100 дней после конца квартала
+  suspicious_abs_return: 0.5      # |дневная доходность| > 50% — подозрительно
+  max_date_mismatch_days: 1       # расхождение даты Alpha Vantage и 8-K
+  max_price_gap_days: 7           # календарных дней между соседними торговыми днями
+
+# Время публикации: всё, что принято SEC в 16:00 и позже по Нью-Йорку, — post-market;
+# до 9:30 — pre-market; между — intraday.
+report_time:
+  market_open: "09:30"
+  market_close: "16:00"
+  timezone: "America/New_York"
+
+sources:
+  earnings: [alphavantage, yfinance]   # порядок = приоритет
+  prices: [yfinance, stooq]
+  sec_rate_limit_per_sec: 8            # SEC разрешает не больше 10
+  alphavantage_daily_limit: 25
+
+paths:
+  raw: data/raw          # кэш ответов API, в .gitignore
+  processed: data/processed  # собранные таблицы, в .gitignore
+  snapshot: data/snapshot    # замороженный снимок, в git
+  output: output
