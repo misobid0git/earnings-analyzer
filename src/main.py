@@ -19,7 +19,8 @@
 
 Ручная сверка (ТЗ 5.2, docs/manual_check.md):
   manual-check make [--force]   20 случайных событий → data/manual_check.csv (шаблон для заполнения)
-  manual-check report           сверить заполненный файл → output/manual_check_result.csv
+  manual-check make --xlsx F    то же + книга Excel по 5 событий на участника
+  manual-check report [--file F] сверить заполненный файл → output/manual_check_result.csv
 
 Этап 4:
   headline [--write]       ключевые числа результата; --write сохраняет их в tests/expected/headline.json
@@ -278,7 +279,7 @@ def cmd_headline(cfg, args) -> int:
 def cmd_manual_check(cfg, args) -> int:
     from .events import build_events
     from .manual_check import (ManualCheckError, check_filled, is_filled, make_template, read_filled,
-                               summarize, write_template)
+                               summarize, write_template, write_template_xlsx)
 
     path = cfg.path("manual_check")
     if args.action == "make":
@@ -295,9 +296,14 @@ def cmd_manual_check(cfg, args) -> int:
         events = build_events(tables["earnings"], tables["filings_8k"], tables["prices"], cfg)
         t = make_template(events, tables["earnings"], tables["filings_8k"], cfg)
         write_template(t, path)
+        if args.xlsx:
+            write_template_xlsx(t, Path(args.xlsx), int(cfg.manual_check["per_person"]))
+            print(f"Книга Excel: {args.xlsx}")
         print(t[["event_id", "report_time", "eps_reported", "eps_estimated", "earnings_source"]].to_string(index=False))
         print(f"\nШаблон: {path} ({len(t)} событий). Как заполнять: docs/manual_check.md")
         return 0
+    if args.file:
+        path = Path(args.file)
     try:
         res = check_filled(read_filled(path), cfg)
     except ManualCheckError as e:
@@ -355,6 +361,8 @@ def build_parser() -> argparse.ArgumentParser:
     m = sub.add_parser("manual-check", help="ручная сверка 20 событий с пресс-релизами (ТЗ 5.2)")
     m.add_argument("action", choices=["make", "report"], help="make — шаблон, report — сверить заполненный")
     m.add_argument("--force", action="store_true", help="make: перезаписать уже начатый файл")
+    m.add_argument("--xlsx", help="make: ещё и книга Excel по листам на участника (путь к .xlsx)")
+    m.add_argument("--file", help="report: заполненный файл .csv или .xlsx (по умолчанию data/manual_check.csv)")
     m.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
     m.set_defaults(func=cmd_manual_check)
     return p

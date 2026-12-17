@@ -13,6 +13,17 @@ python -m src.main manual-check make     # шаблон data/manual_check.csv (2
 python -m src.main manual-check report   # что совпало, что нет → output/manual_check_result.csv
 ```
 
+Удобнее раздать команде книгу Excel: лист «Инструкция» и листы «Участник 1…4» по 5 событий
+(`manual_check.per_person`), жёлтые колонки — для заполнения, ссылки на 8-K кликабельны.
+
+```bash
+python -m src.main manual-check make --xlsx Сверка_20_событий.xlsx
+python -m src.main manual-check report --file Сверка_20_событий.xlsx   # читает все листы
+```
+
+Если каждый заполнял свою копию книги, соберите листы в одну книгу или запустите `report` по
+каждой копии. После проверки перенесите итог в `data/manual_check.csv` (тот же набор колонок) и закоммитьте.
+
 * Выборка случайная, но воспроизводимая: 20 событий со статусом `ok` с наименьшим
   `sha256("seed:event_id")`, `seed` — в `config.yaml` (`manual_check.seed`). Никто не выбирал
   события руками. Если данные одной компании перекачаны, события других компаний в выборке не меняются.

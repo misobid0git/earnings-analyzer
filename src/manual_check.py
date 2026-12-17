@@ -16,6 +16,7 @@ sha256(seed:event_id), поэтому замена данных одной ко�
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 import re
 from pathlib import Path
 
@@ -118,7 +119,13 @@ def parse_date(v) -> pd.Timestamp:
     """ГГГГ-ММ-ДД; ДД.ММ.ГГГГ (русский Excel); ММ/ДД/ГГГГ (английский Excel)."""
     if v is None or (isinstance(v, float) and np.isnan(v)) or str(v).strip() == "":
         return pd.NaT
+    if v is pd.NaT:
+        return pd.NaT
+    if isinstance(v, (pd.Timestamp, datetime)):            # Excel сам распознал дату
+        return pd.Timestamp(v).normalize()
     s = str(v).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2} 00:00:00", s):       # дата из xlsx, прочитанная как текст
+        s = s[:10]
     for pattern, fmt in ((r"\d{4}-\d{1,2}-\d{1,2}", "%Y-%m-%d"), (r"\d{1,2}\.\d{1,2}\.\d{4}", "%d.%m.%Y"),
                          (r"\d{1,2}/\d{1,2}/\d{4}", "%m/%d/%Y"), (r"\d{1,2}/\d{1,2}/\d{2}", "%m/%d/%y")):
         if re.fullmatch(pattern, s):
@@ -154,10 +161,106 @@ def parse_time(v) -> str | None:
     return t
 
 
+def _read_xlsx(path: Path) -> pd.DataFrame:
+    """Все листы книги с колонкой event_id (лист «Инструкция» пропускается)."""
+    sheets = pd.read_excel(path, sheet_name=None, dtype=object)
+    parts = [df.dropna(how="all") for df in sheets.values() if "event_id" in df.columns]
+    if not parts:
+        raise ManualCheckError(f"В {path.name} нет листов с колонкой event_id")
+    raw = pd.concat(parts, ignore_index=True)
+    raw = raw[raw["event_id"].notna()].reset_index(drop=True)
+    for c in raw.columns:   # всё в текст, как из CSV; даты Excel остаются датами
+        raw[c] = [None if (x is None or (isinstance(x, float) and np.isnan(x))) else
+                  (x if isinstance(x, (datetime, pd.Timestamp)) and c == "pr_report_date" else str(x))
+                  for x in raw[c]]
+    return raw
+
+
+def write_template_xlsx(df: pd.DataFrame, path: Path, per_person: int) -> None:
+    """Книга Excel: лист «Инструкция» и листы «Участник 1…N» по per_person событий.
+    Жёлтые колонки заполняет человек; manual-check report читает книгу обратно."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    cols = list(CONTRACTS["manual_check"])
+    fill_yellow = PatternFill("solid", fgColor="FFF2CC")
+    fill_grey = PatternFill("solid", fgColor="EDEDED")
+    wb = Workbook()
+    ins = wb.active
+    ins.title = "Инструкция"
+    for line in INSTRUCTION_LINES:
+        ins.append([line])
+    ins["A1"].font = Font(bold=True, size=14)
+    ins.column_dimensions["A"].width = 120
+    n_sheets = (len(df) + per_person - 1) // per_person
+    for k in range(n_sheets):
+        part = df.iloc[k * per_person:(k + 1) * per_person]
+        ws = wb.create_sheet(f"Участник {k + 1}")
+        ws.append(cols)
+        for _, r in part.iterrows():
+            row = []
+            for c in cols:
+                v = r[c]
+                if v is None or (not isinstance(v, str) and pd.isna(v)):
+                    row.append(None)
+                elif CONTRACTS["manual_check"][c] == "date":
+                    row.append(v.strftime("%Y-%m-%d"))
+                elif CONTRACTS["manual_check"][c] == "datetime":
+                    row.append(v.strftime("%Y-%m-%d %H:%M:%S"))
+                else:
+                    row.append(v)
+            ws.append(row)
+        for j, c in enumerate(cols, start=1):
+            head = ws.cell(row=1, column=j)
+            head.font = Font(bold=True)
+            head.alignment = Alignment(wrap_text=True, vertical="top")
+            human = c in FILL_COLUMNS
+            head.fill = fill_yellow if human else fill_grey
+            letter = head.column_letter
+            ws.column_dimensions[letter].width = 16 if human else 13
+            for i in range(2, len(part) + 2):
+                cell = ws.cell(row=i, column=j)
+                if human:
+                    cell.fill = fill_yellow
+                    cell.number_format = "@"          # текст: Excel не переделает дату и число
+                if c in ("sec_8k_url", "edgar_8k_list_url") and cell.value:
+                    cell.hyperlink = cell.value
+                    cell.font = Font(color="0563C1", underline="single")
+        ws.column_dimensions["A"].width = 18
+        dv = DataValidation(type="list", formula1='"pre-market,intraday,post-market"', allow_blank=True)
+        ws.add_data_validation(dv)
+        dv.add(f"{ws.cell(row=2, column=cols.index('pr_report_time') + 1).column_letter}2:"
+               f"{ws.cell(row=2, column=cols.index('pr_report_time') + 1).column_letter}{len(part) + 1}")
+        ws.freeze_panes = "B2"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+
+
+INSTRUCTION_LINES = [
+    "Ручная сверка 20 событий с пресс-релизами (ТЗ 5.2)",
+    "",
+    "1. Возьмите свой лист «Участник N» (по 5 событий). Серые колонки заполнила программа, жёлтые заполняете вы.",
+    "2. Пресс-релиз: ссылка в sec_8k_url → документ Exhibit 99.1. Нет ссылки — edgar_8k_list_url, ищите 8-K с Item 2.02 около report_date.",
+    "3. pr_report_date — дата пресс-релиза, ГГГГ-ММ-ДД (например 2024-08-28).",
+    "4. pr_report_time — pre-market (до 9:30 Нью-Йорк), intraday или post-market (16:00 и позже). Подсказка: время звонка с аналитиками.",
+    "5. pr_eps_adjusted — скорректированный EPS (adjusted / non-GAAP / excluding items), если есть; pr_eps_gaap — GAAP diluted EPS.",
+    "6. pr_consensus — консенсус EPS из новости (Reuters, CNBC), по желанию; pr_consensus_source — откуда.",
+    "7. pr_url — ссылка на пресс-релиз; checked_by — фамилия; comment — всё необычное (сплит, другая новость в тот же день).",
+    "8. Не нашли — оставьте пусто. Не угадывайте.",
+    "",
+    "Итог: сохраните книгу и запустите  python -m src.main manual-check report --file путь/к/книге.xlsx",
+    "Программа сама решит, что совпало (EPS ± 1 цент, консенсус ± 2 цента) и выведет список расхождений.",
+    "У WMT до сплита 3:1 (февраль 2024) расхождение ожидаемо: запишите числа из релиза как есть.",
+    "Подробно: docs/manual_check.md в репозитории.",
+]
+
+
 def read_filled(path: Path) -> pd.DataFrame:
     if not path.exists():
         raise ManualCheckError(f"Нет файла {path}. Сначала: python -m src.main manual-check make")
-    raw = pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
+    raw = _read_xlsx(path) if path.suffix.lower() == ".xlsx" else pd.read_csv(
+        path, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
     errors = []
     for col in ("pr_report_date",):
         vals = []

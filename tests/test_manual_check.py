@@ -177,3 +177,38 @@ def test_cli_make_report_and_no_overwrite(project, capsys):
 def test_cli_report_without_file(project, capsys):
     assert main(["--config", str(project / "config.yaml"), "manual-check", "report"]) == 1
     assert "manual-check make" in capsys.readouterr().err
+
+
+def test_xlsx_roundtrip_with_excel_types(tmp_path, small_cfg, template):
+    """Книга Excel: листы по участникам; человек вводит дату как дату Excel и EPS как число."""
+    from openpyxl import load_workbook
+
+    from src.manual_check import write_template_xlsx
+
+    path = tmp_path / "mc.xlsx"
+    write_template_xlsx(template, path, per_person=2)
+    wb = load_workbook(path)
+    assert wb.sheetnames == ["Инструкция", "Участник 1", "Участник 2", "Участник 3"]
+    ws = wb["Участник 1"]
+    cols = [c.value for c in ws[1]]
+    assert cols == list(CONTRACTS["manual_check"])
+    r0 = template.loc[0]
+    ws.cell(row=2, column=cols.index("pr_report_date") + 1).value = r0["report_date"].to_pydatetime()
+    ws.cell(row=2, column=cols.index("pr_report_time") + 1).value = r0["report_time"]
+    ws.cell(row=2, column=cols.index("pr_eps_adjusted") + 1).value = float(r0["eps_reported"])
+    ws.cell(row=2, column=cols.index("comment") + 1).value = "сверено"
+    wb.save(path)
+    back = read_filled(path)
+    assert back["event_id"].tolist() == template["event_id"].tolist()
+    assert back["sec_8k_url"].tolist() == template["sec_8k_url"].tolist()
+    res = check_filled(back, small_cfg).set_index("event_id").loc[r0["event_id"]]
+    assert (res["date_match"], res["time_match"], res["eps_match"]) == ("yes", "yes", "yes")
+
+
+def test_cli_make_xlsx_and_report_from_it(project, capsys):
+    cfg = str(project / "config.yaml")
+    xlsx = project / "mc.xlsx"
+    assert main(["--config", cfg, "manual-check", "make", "--source", "processed", "--xlsx", str(xlsx)]) == 0
+    assert xlsx.exists()
+    assert main(["--config", cfg, "manual-check", "report", "--file", str(xlsx)]) == 0
+    assert "заполнено 0 из 5" in capsys.readouterr().out

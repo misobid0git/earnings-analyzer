@@ -43,7 +43,7 @@ SMALL_CONFIG = {
                  "paradox_max_car": -0.03, "case_notes": {}},
     "robustness": {"seed": 1, "placebo_draws_per_event": 3, "placebo_min_distance": 20,
                    "placebo_max_abs_mean": 0.003, "permutations": 50},
-    "manual_check": {"n_events": 5, "seed": 7, "eps_tolerance": 0.01, "consensus_tolerance": 0.02},
+    "manual_check": {"n_events": 5, "per_person": 2, "seed": 7, "eps_tolerance": 0.01, "consensus_tolerance": 0.02},
 }
 
 

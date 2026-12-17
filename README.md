@@ -37,7 +37,7 @@ cd earnings-analyzer
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest                   # 258 тестов, ~45 секунд, без сети
+python -m pytest                   # 260 тестов, ~45 секунд, без сети
 python -m src.main report          # все таблицы, графики и отчёт, ~20 секунд
 ```
 
@@ -74,8 +74,8 @@ Excel ([docs/reference_example.md](docs/reference_example.md)).
 | `python -m src.main validate` | проверить скачанное (`data/processed/`) | нет |
 | `python -m src.main snapshot --note "..."` | заморозить проверенные данные в `data/snapshot/` | нет |
 | `python -m src.main check-av AAPL` | какие поля отдаёт Alpha Vantage EARNINGS | да, ключ |
-| `python -m src.main manual-check make` | шаблон ручной сверки 20 случайных событий с пресс-релизами → `data/manual_check.csv` ([инструкция](docs/manual_check.md)) | нет |
-| `python -m src.main manual-check report` | сверить заполненный шаблон: дата, время, EPS, консенсус → `output/manual_check_result.csv` | нет |
+| `python -m src.main manual-check make [--xlsx F]` | шаблон ручной сверки 20 случайных событий с пресс-релизами → `data/manual_check.csv`, с `--xlsx` ещё книга Excel по 5 событий на участника ([инструкция](docs/manual_check.md)) | нет |
+| `python -m src.main manual-check report [--file F]` | сверить заполненный шаблон (.csv или .xlsx): дата, время, EPS, консенсус → `output/manual_check_result.csv` | нет |
 
 Любую команду со снимка можно запустить на свежих данных: `--source processed`.
 
@@ -181,7 +181,7 @@ earnings-analyzer/
 python -m pytest
 ```
 
-258 тестов, без сети. Что проверяется:
+260 тестов, без сети. Что проверяется:
 
 * **Данные (этап 1):** парсеры всех источников на синтетике в формате API; правило «до/после торгов» на
   границах 09:30 и 16:00; кэш; проверки данных ловят дубль события, цену ×100, перепутанные даты,
