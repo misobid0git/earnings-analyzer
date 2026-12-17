@@ -56,6 +56,40 @@ def compute_day0(report_date: pd.Timestamp, report_time: str, calendar: pd.Datet
     return calendar[pos]
 
 
+def align_report_dates_to_8k(earnings: pd.DataFrame, filings: pd.DataFrame, max_days: int,
+                             rule: str = "sec_8k") -> pd.DataFrame:
+    """Дата отчёта, расходящаяся с 8-K Item 2.02 на 1…max_days дней, берётся из 8-K (правило sec_8k).
+
+    Пример (Alpha Vantage, EOG): пресс-релиз и 8-K 07.11.2024 в 16:22 (после закрытия), а в источнике
+    дата 08.11.2024 «post-market» — день 0 сдвинулся бы на торговый день позже реакции. Меняется только
+    отчёт без 8-K в ту же дату и ровно с одной 8-K Item 2.02 в пределах max_days; время тогда берётся
+    сверкой с этой 8-K (reconcile_report_time). Каждое изменение пишется в лог.
+    """
+    if rule != "sec_8k" or filings.empty or earnings.empty or max_days <= 0:
+        return earnings
+    f = filings[filings["items"].fillna("").str.contains("2.02", regex=False)]
+    f = f.assign(acc_date=f["acceptance_datetime"].dt.normalize())
+    out = earnings.copy()
+    changed = []
+    for i, r in out.iterrows():
+        g = f[f["ticker"] == r["ticker"]]
+        if g.empty or (g["acc_date"] == r["report_date"]).any():
+            continue
+        gap = (g["acc_date"] - r["report_date"]).dt.days.abs()
+        near = g.loc[gap <= max_days, "acc_date"].unique()
+        if len(near) != 1:
+            continue
+        new = pd.Timestamp(near[0])
+        if ((out["ticker"] == r["ticker"]) & (out["report_date"] == new)).any():
+            continue  # не создаём повтор события
+        changed.append(f"{r['ticker']} {r['report_date'].date()} → {new.date()}")
+        out.loc[i, "report_date"] = new
+    if changed:
+        log.warning("Дата отчёта взята из 8-K Item 2.02 (источник расходился на ≤ %d дн.) в %d событиях: %s",
+                    max_days, len(changed), ", ".join(changed))
+    return out
+
+
 def reconcile_report_time(earnings: pd.DataFrame, filings: pd.DataFrame, rule: str = "sec_8k") -> pd.DataFrame:
     """Сверить время отчёта с 8-K Item 2.02, поданной в тот же день (по времени Нью-Йорка).
 

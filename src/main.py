@@ -129,6 +129,16 @@ def cmd_check_av(cfg, args) -> int:
     return 0
 
 
+def align_earnings_dates(tables: dict, cfg) -> None:
+    """Даты отчётов, расходящиеся с 8-K на ≤ validation.max_date_mismatch_days, — из 8-K (на месте, в tables).
+    Дальше все модули (события, характеристики, проверки) видят одну и ту же дату."""
+    from .events import align_report_dates_to_8k
+
+    tables["earnings"] = align_report_dates_to_8k(
+        tables["earnings"], tables["filings_8k"], int(cfg.validation["max_date_mismatch_days"]),
+        cfg.events.get("time_conflict_rule", "sec_8k"))
+
+
 def run_event_study(tables: dict, cfg) -> dict:
     """Проверка данных → события → AR/CAR → тесты. Без прохождения проверок расчёт не идёт."""
     from .events import build_events
@@ -137,6 +147,7 @@ def run_event_study(tables: dict, cfg) -> dict:
     from .validate import assert_ok, run_all
 
     assert_ok(run_all(tables, cfg))
+    align_earnings_dates(tables, cfg)
     events = build_events(tables["earnings"], tables["filings_8k"], tables["prices"], cfg)
     res = event_study(events, tables["prices"], cfg)
     res["car_tests"] = car_tests(res["car"], res["events"])
@@ -258,6 +269,18 @@ def cmd_report(cfg, args) -> int:
         print("\nУстойчивость:\n" + robustness_md(rob["robustness"]))
     print(f"\nКарточек «парадоксов»: {len(cases)} (output/cases/)")
     print(f"Отчёт: {report}")
+    if args.publish:
+        from .publish import PublishError, publish_results
+
+        if args.skip_checks:
+            print("--publish нельзя с --skip-checks: итог должен включать проверки метода", file=sys.stderr)
+            return 1
+        try:
+            copied = publish_results(out, cfg.path("results"), args.source)
+        except PublishError as e:
+            print(e, file=sys.stderr)
+            return 1
+        print(f"Опубликовано в {cfg.path('results')}: {len(copied)} файлов. Закоммитьте папку.")
     return 0
 
 
@@ -318,6 +341,7 @@ def cmd_manual_check(cfg, args) -> int:
                       "Перезаписать: manual-check make --force", file=sys.stderr)
                 return 1
         tables = _load_tables(cfg, args.source)
+        align_earnings_dates(tables, cfg)
         events = build_events(tables["earnings"], tables["filings_8k"], tables["prices"], cfg)
         t = make_template(events, tables["earnings"], tables["filings_8k"], cfg)
         write_template(t, path)
@@ -371,6 +395,8 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("report", help="этап 3: сюрприз, группы, регрессия, отчёт и карточки")
     r.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
     r.add_argument("--skip-checks", action="store_true", help="без этапа 4 (placebo, перестановки, устойчивость)")
+    r.add_argument("--publish", action="store_true",
+                   help="скопировать итог в docs/results/ (в git); только со снимка и с чистого дерева git")
     r.set_defaults(func=cmd_report)
 
     h = sub.add_parser("headline", help="ключевые числа результата (для регрессионных тестов)")

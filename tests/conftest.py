@@ -34,7 +34,7 @@ SMALL_CONFIG = {
     "sources": {"earnings": ["alphavantage", "yfinance"], "prices": ["yfinance", "stooq"],
                 "sec_rate_limit_per_sec": 8, "alphavantage_daily_limit": 25},
     "paths": {"raw": "data/raw", "processed": "data/processed", "snapshot": "data/snapshot", "output": "output",
-              "manual_check": "data/manual_check.csv"},
+              "manual_check": "data/manual_check.csv", "results": "docs/results"},
     "features": {"quarter_days": [80, 100], "annual_days": [350, 380], "quarter_end_tolerance_days": 10,
                  "ni_base_min_share": 0.01},
     "surprise": {"price_day": 2, "check_abs_pct": 50, "exclude_consensus": []},

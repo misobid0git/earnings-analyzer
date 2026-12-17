@@ -125,3 +125,44 @@ def test_duplicated_benchmark_dates_raise(tmp_path):
     e = earnings_rows([{"ticker": "AAA", "report_date": "2024-02-01", "report_time": "pre-market"}])
     with pytest.raises(EventError, match="повторяются"):
         build_events(e, filings_rows([]), p, cfg)
+
+
+# --------------------------------------------------------------------------- дата отчёта из 8-K
+
+
+def _earn_8k(report_date, acc):
+    import pandas as pd
+
+    from src.schemas import conform
+    earn = conform(pd.DataFrame([{"ticker": "EOG", "fiscal_date_ending": "2024-09-30", "report_date": report_date,
+                                  "report_time": "post-market", "report_time_source": "alphavantage",
+                                  "eps_reported": 2.89, "eps_estimated": 2.77, "eps_surprise": 0.12,
+                                  "eps_surprise_pct": 4.3, "source": "alphavantage"}]), "earnings")
+    filings = conform(pd.DataFrame([{"ticker": "EOG", "cik": 821189, "accession": "a", "filing_date": acc[:10],
+                                     "acceptance_datetime": acc, "items": "2.02,7.01,9.01",
+                                     "report_time": "post-market"}]), "filings_8k")
+    return earn, filings
+
+
+def test_align_date_to_8k_eog_case():
+    """EOG: 8-K 07.11.2024 16:22, в Alpha Vantage 08.11 post-market → дата 07.11, день 0 = 08.11."""
+    import pandas as pd
+
+    from src.events import align_report_dates_to_8k
+    earn, filings = _earn_8k("2024-11-08", "2024-11-07 16:22:00")
+    out = align_report_dates_to_8k(earn, filings, max_days=1)
+    assert out.loc[0, "report_date"] == pd.Timestamp("2024-11-07")
+    assert earn.loc[0, "report_date"] == pd.Timestamp("2024-11-08")       # вход не меняется
+
+
+def test_align_date_untouched_when_same_day_or_far_or_rule_off():
+    import pandas as pd
+
+    from src.events import align_report_dates_to_8k
+    earn, filings = _earn_8k("2024-11-07", "2024-11-07 16:22:00")
+    assert align_report_dates_to_8k(earn, filings, 1).loc[0, "report_date"] == pd.Timestamp("2024-11-07")
+    earn, filings = _earn_8k("2024-11-11", "2024-11-07 16:22:00")         # 4 дня — не трогаем (warning в validate)
+    assert align_report_dates_to_8k(earn, filings, 1).loc[0, "report_date"] == pd.Timestamp("2024-11-11")
+    earn, filings = _earn_8k("2024-11-08", "2024-11-07 16:22:00")
+    out = align_report_dates_to_8k(earn, filings, 1, rule="earnings_source")
+    assert out.loc[0, "report_date"] == pd.Timestamp("2024-11-08")
