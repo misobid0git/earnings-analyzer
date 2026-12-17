@@ -37,7 +37,7 @@ cd earnings-analyzer
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest                   # 229 тестов, ~45 секунд, без сети
+python -m pytest                   # 258 тестов, ~45 секунд, без сети
 python -m src.main report          # все таблицы, графики и отчёт, ~20 секунд
 ```
 
@@ -74,6 +74,8 @@ Excel ([docs/reference_example.md](docs/reference_example.md)).
 | `python -m src.main validate` | проверить скачанное (`data/processed/`) | нет |
 | `python -m src.main snapshot --note "..."` | заморозить проверенные данные в `data/snapshot/` | нет |
 | `python -m src.main check-av AAPL` | какие поля отдаёт Alpha Vantage EARNINGS | да, ключ |
+| `python -m src.main manual-check make` | шаблон ручной сверки 20 случайных событий с пресс-релизами → `data/manual_check.csv` ([инструкция](docs/manual_check.md)) | нет |
+| `python -m src.main manual-check report` | сверить заполненный шаблон: дата, время, EPS, консенсус → `output/manual_check_result.csv` | нет |
 
 Любую команду со снимка можно запустить на свежих данных: `--source processed`.
 
@@ -158,14 +160,16 @@ earnings-analyzer/
 │   ├── robustness.py    # placebo, перестановки, устойчивость
 │   ├── headline.py      # ключевые числа для регрессионных тестов
 │   ├── reporting.py     # отчёт, графики, карточки
+│   ├── manual_check.py  # ручная сверка событий с пресс-релизами (шаблон и проверка)
 │   └── main.py          # командная строка
 ├── tests/               # pytest; fixtures/ — синтетика в формате API и эталон в Excel; expected/ — эталон чисел
 ├── scripts/             # make_reference_xlsx.py — построить эталонную книгу Excel
-├── docs/                # reference_example.md — эталоны, посчитанные вручную
+├── docs/                # reference_example.md — эталоны; manual_check.md — инструкция ручной сверки
 ├── data/
 │   ├── raw/             # кэш API (не в git)
 │   ├── processed/       # собранные таблицы (не в git)
-│   └── snapshot/        # замороженный набор данных (в git)
+│   ├── snapshot/        # замороженный набор данных (в git)
+│   └── manual_check.csv # ручная сверка 20 событий с пресс-релизами (в git, заполняет команда)
 └── output/              # отчёты, графики и лог (не в git, пересоздаются командой report)
 ```
 
@@ -177,7 +181,7 @@ earnings-analyzer/
 python -m pytest
 ```
 
-229 тестов, без сети. Что проверяется:
+258 тестов, без сети. Что проверяется:
 
 * **Данные (этап 1):** парсеры всех источников на синтетике в формате API; правило «до/после торгов» на
   границах 09:30 и 16:00; кэш; проверки данных ловят дубль события, цену ×100, перепутанные даты,

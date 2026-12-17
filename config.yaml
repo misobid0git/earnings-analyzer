@@ -102,6 +102,7 @@ paths:
   raw: data/raw          # кэш ответов API, в .gitignore
   processed: data/processed  # собранные таблицы, в .gitignore
   snapshot: data/snapshot    # замороженный снимок, в git
+  manual_check: data/manual_check.csv  # ручная сверка с пресс-релизами (ТЗ 5.2), в git
   output: output
 
 # Характеристики отчёта из SEC XBRL (этап 3, ТЗ 2.4 и 3.1).
@@ -145,3 +146,10 @@ robustness:
   placebo_min_distance: 20         # placebo-дата не ближе 20 торговых дней к любому дню 0 компании (ТЗ 5.3)
   placebo_max_abs_mean: 0.003      # критерий успеха ТЗ 7: |средний CAR[0; +1] placebo| < 0,3 п.п.
   permutations: 1000               # перестановок сюрприза между событиями (ТЗ 5.3)
+
+# Ручная сверка с пресс-релизами (ТЗ 5.2). Инструкция: docs/manual_check.md.
+manual_check:
+  n_events: 20                     # случайных событий (status = ok)
+  seed: 20261217                   # выборка = 20 наименьших sha256("seed:event_id"): воспроизводится
+  eps_tolerance: 0.01              # EPS совпал, если разница не больше 1 цента (округление)
+  consensus_tolerance: 0.02        # консенсус у разных агрегаторов расходится на 1–2 цента

@@ -17,6 +17,10 @@
                            permutation.csv, robustness.csv; --skip-checks — без этапа 4)
   case TICKER DATE         карточка одного события (DATE — дата отчёта, ГГГГ-ММ-ДД)
 
+Ручная сверка (ТЗ 5.2, docs/manual_check.md):
+  manual-check make [--force]   20 случайных событий → data/manual_check.csv (шаблон для заполнения)
+  manual-check report           сверить заполненный файл → output/manual_check_result.csv
+
 Этап 4:
   headline [--write]       ключевые числа результата; --write сохраняет их в tests/expected/headline.json
                            (регрессионные тесты сверяют с этим файлом)
@@ -271,6 +275,42 @@ def cmd_headline(cfg, args) -> int:
     return 0
 
 
+def cmd_manual_check(cfg, args) -> int:
+    from .events import build_events
+    from .manual_check import (ManualCheckError, check_filled, is_filled, make_template, read_filled,
+                               summarize, write_template)
+
+    path = cfg.path("manual_check")
+    if args.action == "make":
+        if path.exists() and not args.force:
+            try:
+                started = int(is_filled(read_filled(path)).sum())
+            except ManualCheckError:
+                started = -1
+            if started != 0:
+                print(f"{path} уже заполняется (строк с данными: {started if started > 0 else '?'}). "
+                      "Перезаписать: manual-check make --force", file=sys.stderr)
+                return 1
+        tables = _load_tables(cfg, args.source)
+        events = build_events(tables["earnings"], tables["filings_8k"], tables["prices"], cfg)
+        t = make_template(events, tables["earnings"], tables["filings_8k"], cfg)
+        write_template(t, path)
+        print(t[["event_id", "report_time", "eps_reported", "eps_estimated", "earnings_source"]].to_string(index=False))
+        print(f"\nШаблон: {path} ({len(t)} событий). Как заполнять: docs/manual_check.md")
+        return 0
+    try:
+        res = check_filled(read_filled(path), cfg)
+    except ManualCheckError as e:
+        print(e, file=sys.stderr)
+        return 1
+    out = cfg.path("output") / "manual_check_result.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_table(res, out, "manual_check_result")
+    print(summarize(res))
+    print(f"\nТаблица: {out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m src.main", description="Earnings Analyzer")
     p.add_argument("--config", default=str(ROOT / "config.yaml"))
@@ -311,6 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("date", help="дата отчёта ГГГГ-ММ-ДД")
     c.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
     c.set_defaults(func=cmd_case)
+
+    m = sub.add_parser("manual-check", help="ручная сверка 20 событий с пресс-релизами (ТЗ 5.2)")
+    m.add_argument("action", choices=["make", "report"], help="make — шаблон, report — сверить заполненный")
+    m.add_argument("--force", action="store_true", help="make: перезаписать уже начатый файл")
+    m.add_argument("--source", choices=["snapshot", "processed"], default="snapshot")
+    m.set_defaults(func=cmd_manual_check)
     return p
 
 

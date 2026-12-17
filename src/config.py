@@ -42,6 +42,7 @@ class Config:
     surprise: dict = field(default_factory=dict)
     analysis: dict = field(default_factory=dict)
     robustness: dict = field(default_factory=dict)
+    manual_check: dict = field(default_factory=dict)
     root: Path = field(default=ROOT)
 
     @property
@@ -102,6 +103,7 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
             surprise=dict(raw.get("surprise") or {}),
             analysis=dict(raw.get("analysis") or {}),
             robustness=dict(raw.get("robustness") or {}),
+            manual_check=dict(raw.get("manual_check") or {}),
             root=Path(root),
         )
     except KeyError as e:

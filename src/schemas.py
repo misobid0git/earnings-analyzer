@@ -250,6 +250,46 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "p_b1": "float",
         "robust": "bool",              # знак и значимость (5%) обоих выводов как в основном расчёте
     },
+    # Ручная сверка с пресс-релизами (ТЗ 5.2, manual_check.py): шаблон и заполненный файл.
+    # Колонки pr_*, checked_by, comment заполняет человек; остальное — программа.
+    "manual_check": {
+        "event_id": "str",
+        "ticker": "str",
+        "fiscal_date_ending": "date",
+        "report_date": "date",            # дата отчёта в данных проекта
+        "report_time": "str",             # итоговое время после сверки с 8-K
+        "report_time_source": "str",
+        "day0": "date",
+        "eps_reported": "float",          # EPS источника (обычно скорректированный, non-GAAP)
+        "eps_estimated": "float",         # консенсус источника
+        "earnings_source": "str",         # alphavantage | yfinance
+        "sec_8k_accepted": "datetime",    # время приёма 8-K Item 2.02 в SEC (Нью-Йорк)
+        "sec_8k_url": "str",              # страница 8-K в EDGAR, пресс-релиз — Exhibit 99.1
+        "edgar_8k_list_url": "str",       # все 8-K компании (если ссылки выше нет)
+        "pr_report_date": "date",         # дата из пресс-релиза
+        "pr_report_time": "str",          # pre-market | intraday | post-market
+        "pr_eps_adjusted": "float",       # скорректированный (adjusted / non-GAAP) EPS из пресс-релиза
+        "pr_eps_gaap": "float",           # GAAP diluted EPS из пресс-релиза
+        "pr_consensus": "float",          # консенсус из новостей, если нашли
+        "pr_consensus_source": "str",
+        "pr_url": "str",                  # ссылка на пресс-релиз
+        "checked_by": "str",
+        "comment": "str",
+    },
+    # Итог сверки: что совпало (manual_check.py).
+    "manual_check_result": {
+        "event_id": "str",
+        "filled": "bool",
+        "date_match": "str",              # yes | no | not_filled
+        "time_match": "str",              # yes | no | source_unknown | not_filled
+        "eps_match": "str",               # yes | no | gaap_only | no_source_value | not_filled
+        "eps_basis": "str",               # adjusted | gaap | пусто
+        "eps_diff": "float",              # EPS пресс-релиза − EPS источника
+        "consensus_match": "str",         # yes | no | no_source_value | not_filled
+        "consensus_diff": "float",
+        "problems": "str",                # через запятую: date, time, eps, consensus
+        "comment": "str",
+    },
     # Итог проверок данных.
     "data_quality_report": {
         "check": "str",
