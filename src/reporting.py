@@ -358,8 +358,12 @@ VARIANT_NAMES = {
 def _variant_name(r) -> str:
     from .robustness import SAMPLE_NAMES
 
+    from .robustness import CLUSTER_NAMES
+
     if r.variant in VARIANT_NAMES:
         return VARIANT_NAMES[r.variant]
+    if getattr(r, "cluster", "week") not in ("week", "", None) and not pd.isna(getattr(r, "cluster", "week")):
+        return f"ошибки кластеризованы: {CLUSTER_NAMES[r.cluster]}"
     if r.sample != "all":
         return SAMPLE_NAMES[r.sample]
     return f"{MODEL_NAMES[r.model]}, окно {WINDOW_NAMES[r.window]}"
@@ -419,7 +423,8 @@ def stage4_md(rob: dict, cfg: Config) -> list[str]:
         f"Критерий ТЗ 7 (основная модель: средний CAR placebo незначим на 5% и по модулю < "
         f"{100 * float(r['placebo_max_abs_mean']):.1f} п.п.): **{'выполнен' if rob['placebo_passed'] else 'НЕ выполнен'}** "
         f"(средний {100 * p0['mean']:+.3f} п.п., p = {_p(p0['p_t'])}). В дни отчётов доля «значимых» событий "
-        f"в {ratio:.1f} раза больше, чем в случайные дни: реакция на отчёт настоящая, а не шум модели.", "",
+        f"в {ratio:.1f} раза больше, чем в случайные дни. Это согласуется с тем, что реакция связана именно с отчётами, "
+        "а не с ошибкой модели нормальной доходности (но не доказывает, что её вызвал сам сюрприз).", "",
         "![Placebo](figures/placebo_vs_events.png)", "",
         "### Перестановочный тест", "",
         f"Сюрприз {int(r['permutations'])} раз случайно переставлялся между событиями; всё остальное (CAR, FE квартала, "
@@ -430,7 +435,10 @@ def stage4_md(rob: dict, cfg: Config) -> list[str]:
         "![Перестановки](figures/permutation_b1.png)", "",
         "### Устойчивость", "",
         "Разница CAR «верхняя − нижняя треть сюрприза» (t Уэлча) и b₁ полной регрессии (t по кластерам недель) "
-        "в вариантах расчёта. «Вывод тот же» — знак и значимость на 5% обоих чисел совпадают с основным расчётом.", "",
+        "в вариантах расчёта; в вариантах «ошибки кластеризованы» t обоих чисел — по кластерам компаний "
+        "(или компаний и недель сразу). «Вывод тот же» — знак и значимость на 5% обоих чисел совпадают "
+        "с основным расчётом. Совпадение во всех вариантах означает устойчивость к этим конкретным "
+        "изменениям, а не к любым: выборка — 30 крупных компаний США за 2021–2025 гг.", "",
         robustness_md(grid), "",
         robust_text(grid, int((res_table["surprise_source"] == "sue").sum())), ""]
 
@@ -441,7 +449,7 @@ def robust_text(grid: pd.DataFrame, n_sue_main: int) -> str:
     k, n = int(surp["robust"].sum()), len(surp)
     bad = ", ".join(_variant_name(r) for r in surp[~surp["robust"]].itertuples(index=False))
     out = (f"С мерой SURP вывод H1 (знак и значимость) сохраняется во всех {n} вариантах: другие модели и окна, "
-           "без винзоризации, подвыборки." if k == n else
+           "без винзоризации, подвыборки, кластеризация по компаниям." if k == n else
            f"С мерой SURP вывод H1 сохраняется в {k} из {n} вариантов; не сохраняется: {bad}.")
     sue = grid[grid["variant"] == "sue"]
     same = grid[grid["variant"] == "sue_sample"]
@@ -451,8 +459,8 @@ def robust_text(grid: pd.DataFrame, n_sue_main: int) -> str:
             out += (f" С SUE (EPS против EPS того же квартала год назад) связи с CAR нет (разница третей "
                     f"{100 * s['diff']:+.2f} п.п., t = {s['t_diff']:.2f}), хотя на тех же {int(m['n_events'])} событиях "
                     f"SURP даёт {100 * m['diff']:+.2f} п.п. (t = {m['t_diff']:.2f}). Рынок реагирует на отклонение от "
-                    "ожиданий аналитиков, а не на рост EPS год к году: это не опровергает H1, а подтверждает её с "
-                    "другой стороны (как и незначимый рост прибыли в регрессии). Поэтому SUE — только запасная мера: "
+                    "ожиданий аналитиков, а не на рост EPS год к году: это согласуется с H1 "
+                    "(как и незначимый рост прибыли в регрессии). Поэтому SUE — только запасная мера: "
                     f"в основном расчёте она использована для {n_sue_main} событий без годного консенсуса.")
         else:
             out += (f" С SUE: разница третей {100 * s['diff']:+.2f} п.п. (p = {_p(s['p_diff'])}), "
@@ -519,7 +527,10 @@ def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None)
     t, gt, reg, par = res["table"], res["group_tests"], res["regression"], res["paradox"]
     ev = res["events"]
     src = t["surprise_source"].value_counts().to_dict()
+    from .provenance import provenance_md
+
     lines = ["# Earnings Analyzer — отчёт", "",
+             *(provenance_md(res["provenance"]) if "provenance" in res else []),
              "Создан командой `python -m src.main report` со снимка `data/snapshot/`. Все числа ниже "
              "пересчитываются этой командой; руками не правятся.", "",
              "## Выборка", "",

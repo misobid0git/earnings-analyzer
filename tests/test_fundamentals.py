@@ -90,8 +90,8 @@ def test_pick_pair_uses_same_tag_for_both_quarters():
         "start": pd.to_datetime(["2024-01-01", "2024-01-01", "2023-01-01"]),
         "end": pd.to_datetime(["2024-03-31", "2024-03-31", "2023-03-31"]),
         "val": [120.0, 110.0, 100.0], "filed": pd.Timestamp("2024-05-01"), "derived": False})
-    cur, prev, tag = pick_pair(q, "revenue", pd.Timestamp("2024-03-31"), tol=10)
-    assert (cur, prev, tag) == (110.0, 100.0, "RevenueFromContractWithCustomerExcludingAssessedTax")
+    r = pick_pair(q, "revenue", pd.Timestamp("2024-03-31"), tol=10)
+    assert (r["cur"], r["prev"], r["tag"]) == (110.0, 100.0, "RevenueFromContractWithCustomerExcludingAssessedTax")
 
 
 def test_pick_pair_tolerates_52_53_week_year_ends():
@@ -100,9 +100,50 @@ def test_pick_pair_tolerates_52_53_week_year_ends():
                       "start": pd.to_datetime(["2025-06-29", "2024-06-30"]),
                       "end": pd.to_datetime(["2025-09-27", "2024-09-28"]),
                       "val": [102.0, 95.0], "filed": pd.Timestamp("2025-11-01"), "derived": False})
-    assert pick_pair(q, "revenue", pd.Timestamp("2025-09-27"), tol=10)[:2] == (102.0, 95.0)
-    cur, prev, tag = pick_pair(q, "revenue", pd.Timestamp("2026-09-30"), tol=10)
-    assert np.isnan(cur) and np.isnan(prev) and tag is None
+    r = pick_pair(q, "revenue", pd.Timestamp("2025-09-27"), tol=10)
+    assert (r["cur"], r["prev"]) == (102.0, 95.0)
+    r = pick_pair(q, "revenue", pd.Timestamp("2026-09-30"), tol=10)
+    assert np.isnan(r["cur"]) and np.isnan(r["prev"]) and r["tag"] is None
+
+
+# --------------------------------------------------------------------------- look-ahead (п. 1 замечаний)
+
+
+def _pit_facts():
+    """Q1 2023 раскрыт в 10-Q 2023-05-01 (100) и пересчитан в 10-Q 2024-05-01 (90, другой тег);
+    Q1 2024 раскрыт в 10-Q 2024-05-01 (120)."""
+    return pd.DataFrame({
+        "ticker": "AAA", "concept": "revenue",
+        "tag": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+                "RevenueFromContractWithCustomerExcludingAssessedTax"],
+        "start": pd.to_datetime(["2023-01-01", "2023-01-01", "2024-01-01"]),
+        "end": pd.to_datetime(["2023-03-31", "2023-03-31", "2024-03-31"]),
+        "val": [100.0, 90.0, 120.0],
+        "filed": pd.to_datetime(["2023-05-01", "2024-05-01", "2024-05-01"]), "derived": False})
+
+
+def test_pick_pair_prior_year_only_as_known_on_report_date():
+    """Пересчитанная задним числом цифра q−4 (раскрыта после даты отчёта) не используется."""
+    r = pick_pair(_pit_facts(), "revenue", pd.Timestamp("2024-03-31"), tol=10,
+                  report_date=pd.Timestamp("2024-04-25"), max_current_lag=100)
+    # пара по тегу RevenueFromContract… требует q−4 = 90, раскрытое 2024-05-01 > 2024-04-25 — нельзя;
+    # у тега Revenues нет q — рост не определён, но q берётся
+    assert r["cur"] == 120.0 and np.isnan(r["prev"])
+    assert r["cur_filed"] == pd.Timestamp("2024-05-01")
+
+
+def test_pick_pair_without_report_date_keeps_old_behaviour():
+    r = pick_pair(_pit_facts(), "revenue", pd.Timestamp("2024-03-31"), tol=10)
+    assert (r["cur"], r["prev"]) == (120.0, 90.0)
+
+
+def test_pick_pair_current_quarter_first_seen_a_year_later_is_rejected():
+    """Цифра квартала, впервые раскрытая через год (сравнительные данные следующего отчёта), — look-ahead."""
+    q = _pit_facts()
+    q.loc[2, "filed"] = pd.Timestamp("2025-05-01")
+    r = pick_pair(q, "revenue", pd.Timestamp("2024-03-31"), tol=10,
+                  report_date=pd.Timestamp("2024-04-25"), max_current_lag=100)
+    assert np.isnan(r["cur"]) and r["tag"] is None
 
 
 # --------------------------------------------------------------------------- рост и маржа

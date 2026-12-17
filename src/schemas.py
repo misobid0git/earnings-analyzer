@@ -158,12 +158,33 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "ni": "float",
         "ni_prev": "float",
         "ni_tag": "str",
+        "rev_filed": "date",           # когда SEC впервые получила цифру (point-in-time, п. 1 замечаний)
+        "rev_prev_filed": "date",      # ≤ report_date: рынок видел q−4 в день отчёта
+        "ni_filed": "date",
+        "ni_prev_filed": "date",
         "rev_growth": "float",
         "ni_growth": "float",
         "ni_growth_flag": "str",       # ok | small_base | missing
         "margin": "float",
         "margin_prev": "float",
         "margin_change": "float",      # в долях (0.01 = 1 п.п.)
+    },
+    # Сверка EPS источника с GAAP EPS из XBRL (п. 2–4 замечаний, eps_audit.py).
+    "eps_audit": {
+        "event_id": "str",
+        "ticker": "str",
+        "report_date": "date",
+        "eps_reported": "float",       # после поправки масштаба (surprise.eps_scale)
+        "eps_estimated": "float",
+        "gaap_eps": "float",           # GAAP diluted EPS из XBRL, как опубликовано
+        "split_factor": "float",       # во сколько раз выросло число акций после отчёта (сплиты)
+        "gaap_eps_adj": "float",       # gaap_eps / split_factor — в текущем числе акций, как у источника
+        "gaap_derived_q4": "bool",     # Q4 = год − три квартала (приближённо)
+        "ratio_to_gaap": "float",      # eps_reported / gaap_eps_adj (|GAAP| ≥ 0,05)
+        "reported_is_gaap": "bool",    # источник отдал GAAP EPS (совпадение до eps_check.gaap_match_abs)
+        "far_from_consensus": "bool",  # |EPS − консенсус| > eps_check.basis_gap_share · |консенсус|
+        "basis_flag": "bool",          # reported_is_gaap и far_from_consensus: база GAAP/adjusted под вопросом
+        "consensus_excluded": "str",
     },
     # Тесты среднего CAR по группам событий (этап 3, stats.py).
     "group_tests": {
@@ -236,8 +257,9 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "model": "str",
         "window": "str",               # main | event_wide
         "surprise": "str",             # surprise (SURP, без консенсуса SUE) | sue
-        "sample": "str",               # all | consensus_only | alphavantage_only | sue_available | time_confirmed_8k | no_confounded
+        "sample": "str",               # all | consensus_only | … | no_basis_flag | no_confounded_8k
         "winsor": "bool",
+        "cluster": "str",              # кластеры ошибок: week | firm | firm_week (п. 9 замечаний)
         "n_events": "int",
         "mean_high": "float",
         "mean_low": "float",

@@ -194,11 +194,25 @@ def winsorize(x, lo: float, hi: float) -> np.ndarray:
     return np.where(ok, np.clip(x, a, b), np.nan)
 
 
-def ols_cluster(y, X, clusters) -> dict:
+def _cr1_meat(X: np.ndarray, u: np.ndarray, cl: np.ndarray) -> tuple[np.ndarray, int]:
+    """Σ_g X_g' u_g u_g' X_g и число кластеров G."""
+    k = X.shape[1]
+    groups = pd.unique(cl)
+    meat = np.zeros((k, k))
+    for g in groups:
+        s = X[cl == g].T @ u[cl == g]
+        meat += np.outer(s, s)
+    return meat, len(groups)
+
+
+def ols_cluster(y, X, clusters, clusters2=None) -> dict:
     """МНК с ошибками, кластеризованными по группам (CR1, как в Stata `vce(cluster)`).
 
     V = c · (X'X)⁻¹ [Σ_g X_g' u_g u_g' X_g] (X'X)⁻¹,  c = G/(G−1) · (N−1)/(N−K);
     p-значения по t-распределению с G − 1 степенями свободы.
+    clusters2 — второе измерение (п. 9 замечаний: компания × неделя): двусторонняя кластеризация
+    Cameron–Gelbach–Miller (2011), V = V₁ + V₂ − V₁₂, где V₁₂ — по пересечению кластеров;
+    степени свободы — min(G₁, G₂) − 1. Если V не положительно определена на диагонали, se = NaN.
     X должен уже содержать константу. Возвращает coef, se, t, p (массивы), r2, r2_adj, n, n_clusters.
     """
     y = np.asarray(y, dtype=float)
@@ -210,17 +224,24 @@ def ols_cluster(y, X, clusters) -> dict:
     xtx_inv = np.linalg.pinv(X.T @ X)
     beta = xtx_inv @ X.T @ y
     u = y - X @ beta
-    groups = pd.unique(cl)
-    G = len(groups)
-    if G < 2:
-        raise ValueError("Для кластеризации нужно не меньше 2 кластеров")
-    meat = np.zeros((k, k))
-    for g in groups:
-        s = X[cl == g].T @ u[cl == g]
-        meat += np.outer(s, s)
-    c = G / (G - 1) * (n - 1) / (n - k)
-    V = c * xtx_inv @ meat @ xtx_inv
-    se = np.sqrt(np.diag(V))
+
+    def vcov(c_arr):
+        meat, G = _cr1_meat(X, u, c_arr)
+        if G < 2:
+            raise ValueError("Для кластеризации нужно не меньше 2 кластеров")
+        c = G / (G - 1) * (n - 1) / (n - k)
+        return c * xtx_inv @ meat @ xtx_inv, G
+
+    V, G = vcov(cl)
+    if clusters2 is not None:
+        cl2 = np.asarray(clusters2)
+        V2, G2 = vcov(cl2)
+        both = np.array([f"{a}|{b}" for a, b in zip(cl, cl2)])
+        V12, _ = vcov(both)
+        V = V + V2 - V12
+        G = min(G, G2)
+    d = np.diag(V)
+    se = np.where(d > 0, np.sqrt(np.where(d > 0, d, 1.0)), np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
         t = beta / se
     p = 2 * st.t.sf(np.abs(t), df=G - 1)
@@ -248,10 +269,12 @@ def regression_sample(data: pd.DataFrame, winsor: tuple[float, float]) -> pd.Dat
     return d
 
 
-def run_regressions(data: pd.DataFrame, winsor: tuple[float, float], quarter_fe: bool = True) -> pd.DataFrame:
+def run_regressions(data: pd.DataFrame, winsor: tuple[float, float], quarter_fe: bool = True,
+                    cluster2: str | None = None) -> pd.DataFrame:
     """Регрессии CAR на сюрприз и показатели роста (ТЗ 2.6) — одна выборка для всех спецификаций.
 
     data: event_id, car, surprise, rev_growth, ni_growth, margin_change, cluster, quarter.
+    cluster2 — имя колонки второго измерения кластеров (двусторонняя кластеризация) или None.
     Коэффициенты фиксированных эффектов квартала в таблицу не выводятся.
     """
     d = regression_sample(data, winsor)
@@ -264,7 +287,8 @@ def run_regressions(data: pd.DataFrame, winsor: tuple[float, float], quarter_fe:
             continue
         X = pd.concat([pd.Series(1.0, index=d.index, name="const"), d[terms]]
                       + ([fe] if fe is not None else []), axis=1)
-        r = ols_cluster(d["car"].to_numpy(), X.to_numpy(), d["cluster"].to_numpy())
+        r = ols_cluster(d["car"].to_numpy(), X.to_numpy(), d["cluster"].to_numpy(),
+                        d[cluster2].to_numpy() if cluster2 else None)
         for j, term in enumerate(X.columns):
             if term.startswith("fe_"):
                 continue

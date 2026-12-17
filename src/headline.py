@@ -40,8 +40,11 @@ def compute_headline(res: dict, rob: dict, cfg: Config) -> dict:
         x = gt[(gt["grouping"] == grouping) & (gt["group"] == group) & (gt["model"] == model) & (gt["window"] == window)]
         return float(x[col].iloc[0])
 
+    from .provenance import config_hash
+
     h = {
         "snapshot_sha256": _snapshot_hashes(cfg),
+        "config_sha256": config_hash(cfg),
         "events_total": int(len(ev)),
         "events_ok": int((ev["status"] == "ok").sum()),
         "mean_car_main": float(ct.loc[(model, "main"), "mean"]),

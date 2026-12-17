@@ -137,3 +137,32 @@ def build_events(earnings: pd.DataFrame, filings: pd.DataFrame, prices: pd.DataF
     out = conform(e, "events").sort_values(["ticker", "report_date"]).reset_index(drop=True)
     log.info("Событий: %d, исключено на шаге events: %d", len(out), int((out["status"] != "ok").sum()))
     return out
+
+
+def confounding_8k(events: pd.DataFrame, filings: pd.DataFrame, items: list[str],
+                   window_days: tuple[int, int]) -> pd.DataFrame:
+    """Сопутствующие существенные новости компании по формам 8-K (п. 11 замечаний).
+
+    Для каждого события берутся 8-K той же компании, поданные в [report_date + window_days[0];
+    report_date + window_days[1]] календарных дней, и их пункты (items). Событие помечается,
+    если среди пунктов есть существенные (`analysis.confounding_items`: сделки 1.01/2.01,
+    списания 2.05/2.06, смена руководства 5.02 и т. п.).
+
+    Ограничение: в снимке есть только 8-K с Item 2.02 (отчётность). Отдельные 8-K без отчётности
+    (например, о сделке через день) и новости вне SEC (иски, прогнозы конкурентов) так не видны;
+    для них остаются ручные пометки analysis.case_notes. Возвращает event_id, other_8k_items, confounded_8k.
+    """
+    cols = ["event_id", "other_8k_items", "confounded_8k"]
+    if events.empty:
+        return pd.DataFrame(columns=cols)
+    want = {str(i) for i in items}
+    f = filings.copy()
+    f["filing_date"] = pd.to_datetime(f["filing_date"])
+    lo, hi = (int(x) for x in window_days)
+    rows = []
+    for r in events[["event_id", "ticker", "report_date"]].itertuples(index=False):
+        rd = pd.Timestamp(r.report_date)
+        m = f[(f["ticker"] == r.ticker) & f["filing_date"].between(rd + pd.Timedelta(days=lo), rd + pd.Timedelta(days=hi))]
+        found = sorted({i.strip() for its in m["items"].astype(str) for i in its.split(",")} & want)
+        rows.append({"event_id": r.event_id, "other_8k_items": ",".join(found), "confounded_8k": bool(found)})
+    return pd.DataFrame(rows, columns=cols)

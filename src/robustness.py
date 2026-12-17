@@ -195,6 +195,11 @@ def _variants(cfg: Config) -> list[dict]:
         {"variant": "alphavantage_only", **base, "sample": "alphavantage_only"},
         {"variant": "time_confirmed_8k", **base, "sample": "time_confirmed_8k"},
         {"variant": "no_confounded", **base, "sample": "no_confounded"},
+        # Замечания рецензента (декабрь 2026): п. 3, 9, 11
+        {"variant": "no_basis_flag", **base, "sample": "no_basis_flag"},
+        {"variant": "no_confounded_8k", **base, "sample": "no_confounded_8k"},
+        {"variant": "cluster_firm", **base, "cluster": "firm"},
+        {"variant": "cluster_firm_week", **base, "cluster": "firm_week"},
     ]
     return out
 
@@ -206,7 +211,10 @@ SAMPLE_NAMES = {
     "time_confirmed_8k": "только время отчёта, подтверждённое 8-K",
     "sue_available": "SURP на тех же событиях, что SUE (есть EPS год назад)",
     "no_confounded": "без событий с другими новостями того же дня (analysis.case_notes)",
+    "no_basis_flag": "без событий, где EPS источника = GAAP, а консенсус далеко (база GAAP/adjusted под вопросом)",
+    "no_confounded_8k": "без событий с существенными пунктами 8-K рядом с отчётом и ручных пометок",
 }
+CLUSTER_NAMES = {"week": "неделя отчёта", "firm": "компания", "firm_week": "компания и неделя (двусторонняя)"}
 
 
 def _sample_mask(t: pd.DataFrame, sample: str, cfg: Config) -> pd.Series:
@@ -222,6 +230,13 @@ def _sample_mask(t: pd.DataFrame, sample: str, cfg: Config) -> pd.Series:
         return t["time_check_8k"] == "match"
     if sample == "no_confounded":
         return ~t["event_id"].isin(set((cfg.analysis.get("case_notes") or {}).keys()))
+    def flag(col):   # колонки нет (старая таблица, синтетика) — флагов нет
+        return t[col].fillna(False).astype(bool) if col in t.columns else pd.Series(False, index=t.index)
+
+    if sample == "no_basis_flag":
+        return ~flag("basis_flag")
+    if sample == "no_confounded_8k":
+        return ~flag("confounded_8k") & ~t["event_id"].isin(set((cfg.analysis.get("case_notes") or {}).keys()))
     raise ValueError(f"Неизвестная подвыборка {sample}")
 
 
@@ -236,6 +251,20 @@ def robustness_table(table: pd.DataFrame, car: pd.DataFrame, events: pd.DataFram
            .merge(events[["event_id", "time_check_8k"]], on="event_id", how="left")
            .merge(src, on="event_id", how="left"))
     return out
+
+
+def clustered_diff(g: pd.DataFrame, terc: pd.Series, hi: str, lo: str, clusters2=None) -> tuple[float, float, float]:
+    """Разница средних CAR «верхняя − нижняя треть» с кластеризованной ошибкой (п. 9 замечаний):
+    МНК CAR на константу и индикатор верхней трети по событиям двух крайних третей,
+    кластеры — колонка g["cluster"] (и clusters2 для двусторонней)."""
+    from .stats import ols_cluster
+
+    m = terc.isin([hi, lo]).to_numpy()
+    sub = g[m]
+    X = np.column_stack([np.ones(len(sub)), (terc[m] == hi).to_numpy(dtype=float)])
+    r = ols_cluster(sub["car"].to_numpy(), X, sub["cluster"].to_numpy(),
+                    None if clusters2 is None else np.asarray(clusters2)[m])
+    return float(r["coef"][1]), float(r["t"][1]), float(r["p"][1])
 
 
 def robustness_grid(rt: pd.DataFrame, cfg: Config) -> pd.DataFrame:
@@ -254,11 +283,22 @@ def robustness_grid(rt: pd.DataFrame, cfg: Config) -> pd.DataFrame:
         terc = surprise_groups(g["surprise"], ng)
         hi, lo = ("high", "low") if ng == 3 else (f"q{ng}", "q1")
         mean_hi, mean_lo = g.loc[terc == hi, "car"].mean(), g.loc[terc == lo, "car"].mean()
-        diff, t_diff, p_diff = welch_test(g.loc[terc == hi, "car"], g.loc[terc == lo, "car"])
-        reg = run_regressions(d, winsor if v["winsor"] else (0.0, 1.0), bool(a["quarter_fe"]))
+        cl = v.get("cluster", "week")
+        if cl == "week":
+            diff, t_diff, p_diff = welch_test(g.loc[terc == hi, "car"], g.loc[terc == lo, "car"])
+            cluster2 = None
+        else:
+            d["cluster"] = d["ticker"]
+            if cl == "firm_week":
+                d["cluster2"] = d["report_date"].dt.to_period("W-SUN").astype(str)
+            cluster2 = "cluster2" if cl == "firm_week" else None
+            diff, t_diff, p_diff = clustered_diff(g.assign(cluster=d.loc[g.index, "cluster"]), terc, hi, lo,
+                                                  g["report_date"].dt.to_period("W-SUN").astype(str)
+                                                  if cl == "firm_week" else None)
+        reg = run_regressions(d, winsor if v["winsor"] else (0.0, 1.0), bool(a["quarter_fe"]), cluster2)
         b = reg[(reg["spec"] == "full") & (reg["term"] == "surprise")]
         b = b.iloc[0] if len(b) else pd.Series({"coef": np.nan, "t_stat": np.nan, "p_value": np.nan, "n": 0})
-        rows.append({**v, "n_events": len(g), "mean_high": mean_hi, "mean_low": mean_lo, "diff": diff,
+        rows.append({**v, "cluster": cl, "n_events": len(g), "mean_high": mean_hi, "mean_low": mean_lo, "diff": diff,
                      "t_diff": t_diff, "p_diff": p_diff, "n_reg": int(b["n"]), "b1": b["coef"],
                      "t_b1": b["t_stat"], "p_b1": b["p_value"]})
     out = pd.DataFrame(rows)
