@@ -33,7 +33,8 @@ SMALL_CONFIG = {
     "report_time": {"market_open": "09:30", "market_close": "16:00", "timezone": "America/New_York"},
     "sources": {"earnings": ["alphavantage", "yfinance"], "prices": ["yfinance", "stooq"],
                 "sec_rate_limit_per_sec": 8, "alphavantage_daily_limit": 25},
-    "paths": {"raw": "data/raw", "processed": "data/processed", "snapshot": "data/snapshot", "output": "output"},
+    "paths": {"raw": "data/raw", "processed": "data/processed", "snapshot": "data/snapshot", "output": "output",
+              "manual_check": "data/manual_check.csv", "results": "docs/results"},
     "features": {"quarter_days": [80, 100], "annual_days": [350, 380], "quarter_end_tolerance_days": 10,
                  "ni_base_min_share": 0.01},
     "surprise": {"price_day": 2, "check_abs_pct": 50, "exclude_consensus": []},
@@ -42,6 +43,7 @@ SMALL_CONFIG = {
                  "paradox_max_car": -0.03, "case_notes": {}},
     "robustness": {"seed": 1, "placebo_draws_per_event": 3, "placebo_min_distance": 20,
                    "placebo_max_abs_mean": 0.003, "permutations": 50},
+    "manual_check": {"n_events": 5, "per_person": 2, "seed": 7, "eps_tolerance": 0.01, "consensus_tolerance": 0.02},
 }
 
 

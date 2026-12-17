@@ -1,14 +1,14 @@
 {
-  "created_utc": "2026-12-16T13:12:03Z",
-  "code_version": "0.1.0",
+  "created_utc": "2026-12-17T14:29:55Z",
+  "code_version": "1.1.0",
   "python": "3.13.18",
   "pandas": "3.0.5",
-  "note": "first download, AV for 25 tickers",
+  "note": "энергетика (COP, CVX, EOG, SLB, XOM) из Alpha Vantage: все 30 тикеров из одного источника",
   "tables": {
     "earnings": {
       "file": "earnings.csv",
       "rows": 600,
-      "sha256": "2da3c613fea67f45e5d9e9032162bc3f38a068881d4083267c2a0fdbc7554eb8"
+      "sha256": "146159af64b276edbe37bba7ab8e7b42f9084809894cb055402937f684dca59d"
     },
     "prices": {
       "file": "prices.csv",

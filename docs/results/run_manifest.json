@@ -1,0 +1,21 @@
+{
+  "created_utc": "2026-12-17T14:40:43Z",
+  "code_version": "1.1.0",
+  "git": {
+    "commit": "8191e27992983e88fdf2bc68c7e5caf8e6847efa",
+    "dirty": false
+  },
+  "config_sha256": "710426afaa4fd6d7fe7675d6aaa12f37938b0b3280198a4e5b1897045b254c87",
+  "snapshot_sha256": {
+    "earnings": "146159af64b276edbe37bba7ab8e7b42f9084809894cb055402937f684dca59d",
+    "filings_8k": "275e2f65cf233f88ca29eef188fa113bb6962e7b9c6c1aea202553cab37d4108",
+    "fundamentals": "689c3805a0ef6f4143e54fd4901b8bc0cfddeaa367fcc5e9f55b5b1212b9f12b",
+    "prices": "c0922c7a4076342493339600bd177142c5c0b1932100be47658a50a2ccd7357a"
+  },
+  "python": "3.13.18",
+  "packages": {
+    "pandas": "3.0.5",
+    "numpy": "2.5.3",
+    "scipy": "1.18.1"
+  }
+}

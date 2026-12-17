@@ -35,14 +35,21 @@ def test_event_study_on_snapshot():
 
 
 def test_report_time_conflicts_resolved_by_8k():
-    """4 расхождения Alpha Vantage и 8-K из этапа 1: MSFT (июль 2021–2023) и BAC (15.04.2021)."""
+    """Расхождения Alpha Vantage и 8-K: 4 из этапа 1 — MSFT (июль 2021–2023) и BAC (15.04.2021) — и 2 после
+    перекачки энергетики из Alpha Vantage (17.12.2026): CVX 28.07.2023 и XOM 26.04.2024 (8-K до открытия)."""
     cfg = load_config()
     res = run_event_study(load_snapshot(cfg.path("snapshot")), cfg)
     conf = res["events"].query("time_check_8k == 'conflict'").set_index("event_id")
-    assert set(conf.index) == {"MSFT_2021-07-27", "MSFT_2022-07-26", "MSFT_2023-07-25", "BAC_2021-04-15"}
+    assert set(conf.index) == {"MSFT_2021-07-27", "MSFT_2022-07-26", "MSFT_2023-07-25", "BAC_2021-04-15",
+                               "CVX_2023-07-28", "XOM_2024-04-26"}
     assert (conf["report_time_source"] == "sec_8k").all()
     assert conf.loc["MSFT_2023-07-25", "report_time"] == "post-market"
     assert conf.loc["MSFT_2023-07-25", "day0"] == pd.Timestamp("2023-07-26")
+    assert conf.loc["XOM_2024-04-26", "report_time"] == "pre-market"
+    # EOG: дата Alpha Vantage на день позже 8-K → дата из 8-K, день 0 — следующий торговый день после релиза
+    ev = res["events"].set_index("event_id")
+    assert ev.loc["EOG_2024-11-07", "day0"] == pd.Timestamp("2024-11-08")
+    assert ev.loc["EOG_2025-02-27", "day0"] == pd.Timestamp("2025-02-28")
 
 
 def test_cli_event_study(project, capsys):  # noqa: F811

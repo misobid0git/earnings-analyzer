@@ -43,6 +43,7 @@ class Config:
     analysis: dict = field(default_factory=dict)
     robustness: dict = field(default_factory=dict)
     corporate_actions: dict = field(default_factory=dict)
+    manual_check: dict = field(default_factory=dict)
     root: Path = field(default=ROOT)
     raw: dict = field(default_factory=dict, repr=False, compare=False)   # весь config.yaml (для хэша, п. 17)
 
@@ -105,6 +106,7 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
             analysis=dict(raw.get("analysis") or {}),
             robustness=dict(raw.get("robustness") or {}),
             corporate_actions=dict(raw.get("corporate_actions") or {}),
+            manual_check=dict(raw.get("manual_check") or {}),
             root=Path(root),
             raw=dict(raw),
         )
