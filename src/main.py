@@ -35,6 +35,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 from .config import ROOT, get_secret, load_config
 from .schemas import read_table, write_table
 
@@ -175,13 +177,28 @@ def run_analysis(tables: dict, cfg) -> dict:
 
     res = run_event_study(tables, cfg)
     a = cfg.analysis
+    from .eps_audit import eps_audit, price_action_jumps, quality_rows, ticker_summary
+    from .events import confounding_8k
+
     feats = build_features(res["events"], tables["earnings"], tables["fundamentals"], tables["prices"], cfg)
     table = analysis_table(feats, res["events"], res["car"], res["abnormal_returns"], cfg)
+    audit = eps_audit(feats, tables["fundamentals"], cfg)
+    conf = confounding_8k(res["events"], tables["filings_8k"], a.get("confounding_items", []),
+                          tuple(a.get("confounding_window_days", (-1, 3))))
+    table = (table.merge(audit[["event_id", "basis_flag"]], on="event_id", how="left")
+             .merge(conf, on="event_id", how="left"))
+    table["basis_flag"] = table["basis_flag"].fillna(False).astype(bool)
+    table["confounded_8k"] = table["confounded_8k"].fillna(False).astype(bool)
+    audit_t = ticker_summary(audit, cfg)
     groups = group_table(table, int(a["surprise_groups"]))
     days = tuple(int(x) for x in a["path_days"])
     res.update({
         "features": feats,
-        "surprise_checks": surprise_checks(feats, cfg),
+        "surprise_checks": pd.concat([surprise_checks(feats, cfg), quality_rows(audit, audit_t)], ignore_index=True),
+        "eps_audit": audit,
+        "eps_audit_tickers": audit_t,
+        "price_actions": price_action_jumps(tables["prices"], cfg),
+        "confounding": conf,
         "table": table,
         "groups": groups,
         "group_tests": group_tests(res["car"], groups, res["events"]),
@@ -211,6 +228,9 @@ def cmd_report(cfg, args) -> int:
                  "features", "group_tests", "car_paths", "regression"):
         write_table(res[name], out / f"{name}.csv", name)
     write_table(res["surprise_checks"], out / "surprise_checks.csv", "data_quality_report")
+    write_table(res["eps_audit"], out / "eps_audit.csv", "eps_audit")
+    res["eps_audit_tickers"].to_csv(out / "eps_audit_tickers.csv", index=False)
+    res["price_actions"].to_csv(out / "price_actions.csv", index=False)
     model = cfg.analysis["model"]
     winsor = tuple(float(x) for x in cfg.analysis["winsorize"])
     plot_car_by_group(res["car_paths"], model, out / "figures" / "car_by_group.png")
@@ -223,6 +243,11 @@ def cmd_report(cfg, args) -> int:
                      out / "figures" / "placebo_vs_events.png")
         b1 = rob["permutation"].set_index("statistic").loc["b1_full"]
         plot_permutation(rob["perm_b1"], float(b1["real"]), float(b1["p_value"]), out / "figures" / "permutation_b1.png")
+    from .provenance import provenance
+
+    res["provenance"] = provenance(cfg)
+    (out / "run_manifest.json").write_text(json.dumps(res["provenance"], indent=2, ensure_ascii=False) + "\n",
+                                           encoding="utf-8")
     report = build_report(res, cfg, out, rob)
     print(regression_md(res["regression"]))
     if rob is not None:

@@ -99,30 +99,49 @@ def quarterly_facts(facts: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     return out.sort_values(["ticker", "concept", "tag", "end"]).reset_index(drop=True)
 
 
-def _lookup(qf: pd.DataFrame, end: pd.Timestamp, tol: int) -> dict[str, float]:
-    """{tag: val} для квартала, оканчивающегося в пределах ±tol дней от end (ближайший)."""
+def _lookup(qf: pd.DataFrame, end: pd.Timestamp, tol: int,
+            filed_max: pd.Timestamp | None = None) -> dict[str, tuple[float, pd.Timestamp]]:
+    """{tag: (val, filed)} для квартала, оканчивающегося в пределах ±tol дней от end (ближайший).
+
+    filed_max — point-in-time: факты, впервые раскрытые позже этой даты, не берутся
+    (иначе в расчёт попали бы цифры, которых рынок в день отчёта не видел)."""
     if pd.isna(end) or qf.empty:
         return {}
-    d = (qf["end"] - end).dt.days.abs()
-    m = qf[d <= tol].assign(_d=d[d <= tol]).sort_values("_d")
-    return dict(m.drop_duplicates("tag")[["tag", "val"]].itertuples(index=False, name=None))
+    q = qf if filed_max is None or pd.isna(filed_max) else qf[qf["filed"] <= filed_max]
+    if q.empty:
+        return {}
+    d = (q["end"] - end).dt.days.abs()
+    m = q[d <= tol].assign(_d=d[d <= tol]).sort_values("_d")
+    m = m.drop_duplicates("tag")
+    return {tag: (val, filed) for tag, val, filed in m[["tag", "val", "filed"]].itertuples(index=False, name=None)}
 
 
-def pick_pair(qf: pd.DataFrame, concept: str, end: pd.Timestamp, tol: int) -> tuple[float, float, str | None]:
-    """Значения за квартал q и q−4 по первому тегу приоритета, у которого есть оба.
+def pick_pair(qf: pd.DataFrame, concept: str, end: pd.Timestamp, tol: int,
+              report_date: pd.Timestamp | None = None, max_current_lag: int | None = None) -> dict:
+    """Значения за квартал q и q−4 по первому тегу приоритета, у которого есть оба (п. 1 замечаний: без look-ahead).
 
-    Если такого тега нет — значение за q по первому найденному тегу, q−4 = NaN.
+    Если задана report_date:
+    * q−4 — только факты, раскрытые не позже даты отчёта (рынок их уже видел; пересчитанные
+      задним числом сравнительные данные из более поздних отчётов не берутся);
+    * q — факты, раскрытые не позже report_date + max_current_lag дней: это 10-Q/10-K того же
+      квартала, цифры которого совпадают с пресс-релизом. Значение, впервые раскрытое через год
+      (сравнительные данные следующего года, часто пересчитанные), не берётся.
+    Если тега с обоими кварталами нет — значение за q по первому найденному тегу, q−4 = NaN.
+    Возвращает cur, prev, tag, cur_filed, prev_filed.
     """
-    cur = _lookup(qf, end, tol)
-    prev = _lookup(qf, end - pd.DateOffset(years=1), tol) if pd.notna(end) else {}
+    rd = None if report_date is None or pd.isna(report_date) else pd.Timestamp(report_date)
+    cur_max = rd + pd.Timedelta(days=int(max_current_lag)) if rd is not None and max_current_lag is not None else None
+    cur = _lookup(qf, end, tol, cur_max)
+    prev = _lookup(qf, end - pd.DateOffset(years=1), tol, rd) if pd.notna(end) else {}
     tags = XBRL_CONCEPTS[concept]
     for tag in tags:
         if tag in cur and tag in prev:
-            return cur[tag], prev[tag], tag
+            return {"cur": cur[tag][0], "prev": prev[tag][0], "tag": tag,
+                    "cur_filed": cur[tag][1], "prev_filed": prev[tag][1]}
     for tag in tags:
         if tag in cur:
-            return cur[tag], np.nan, tag
-    return np.nan, np.nan, None
+            return {"cur": cur[tag][0], "prev": np.nan, "tag": tag, "cur_filed": cur[tag][1], "prev_filed": pd.NaT}
+    return {"cur": np.nan, "prev": np.nan, "tag": None, "cur_filed": pd.NaT, "prev_filed": pd.NaT}
 
 
 def growth_features(rev: float, rev_prev: float, ni: float, ni_prev: float, ni_base_min_share: float) -> dict:
@@ -158,6 +177,29 @@ def consensus_excluded(ticker: str, report_date: pd.Timestamp, rules: list[dict]
         if lo <= report_date <= hi:
             return str(r.get("reason", "исключено в config.yaml"))
     return ""
+
+
+def apply_eps_scale(earnings: pd.DataFrame, rules: list[dict]) -> pd.DataFrame:
+    """Исправить масштаб EPS источника по правилам config.yaml (`surprise.eps_scale`, п. 2 замечаний).
+
+    Правило: ticker, factor, необязательные from/to (даты отчёта), reason. Умножаются
+    eps_reported, eps_estimated, eps_surprise; surprisePercentage не меняется (это доля).
+    Пример: Alpha Vantage отдаёт EPS и консенсус Honeywell ровно в 2 раза больше пресс-релизов.
+    """
+    if not rules or earnings.empty:
+        return earnings
+    e = earnings.copy()
+    for r in rules:
+        f = float(r["factor"])
+        if not f > 0:
+            raise FeatureError(f"eps_scale: factor должен быть > 0, а не {f}")
+        m = e["ticker"] == str(r["ticker"]).upper()
+        m &= e["report_date"] >= pd.Timestamp(r.get("from", "1900-01-01"))
+        m &= e["report_date"] <= pd.Timestamp(r.get("to", "2100-12-31"))
+        for col in ("eps_reported", "eps_estimated", "eps_surprise"):
+            if col in e.columns:
+                e.loc[m, col] = e.loc[m, col] * f
+    return e
 
 
 def surprise_measures(eps: float, eps_est: float, eps_prev_year: float, price: float,
@@ -201,7 +243,9 @@ def build_features(events: pd.DataFrame, earnings: pd.DataFrame, fundamentals: p
     max_lag = int(cfg.validation["max_report_lag_days"])
     rules = cfg.surprise.get("exclude_consensus", [])
     price_day = int(cfg.surprise["price_day"])
+    cur_lag = int(fc.get("max_current_filed_lag_days", 100))
 
+    earnings = apply_eps_scale(earnings, cfg.surprise.get("eps_scale", []))
     qf_all = quarterly_facts(fundamentals, cfg)
     cal = trading_calendar(prices, cfg.benchmark)
     close = prices.pivot(index="date", columns="ticker", values="close").reindex(cal)
@@ -238,9 +282,9 @@ def build_features(events: pd.DataFrame, earnings: pd.DataFrame, fundamentals: p
                     px = float(close[t].iloc[pos])
             excl = consensus_excluded(t, r.report_date, rules)
             s = surprise_measures(r.eps_reported, r.eps_estimated, eps_prev, px, consensus_ok=not excl)
-            rev, rev_prev, rev_tag = pick_pair(rev_by_c["revenue"], "revenue", r.period_end, tol)
-            ni, ni_prev, ni_tag = pick_pair(rev_by_c["net_income"], "net_income", r.period_end, tol)
-            gf = growth_features(rev, rev_prev, ni, ni_prev, float(fc["ni_base_min_share"]))
+            pr = pick_pair(rev_by_c["revenue"], "revenue", r.period_end, tol, r.report_date, cur_lag)
+            pn = pick_pair(rev_by_c["net_income"], "net_income", r.period_end, tol, r.report_date, cur_lag)
+            gf = growth_features(pr["cur"], pr["prev"], pn["cur"], pn["prev"], float(fc["ni_base_min_share"]))
             beat = np.nan if pd.isna(s["surp"]) else np.sign(r.eps_reported - r.eps_estimated)
             rows.append({
                 "event_id": r.event_id, "ticker": t, "report_date": r.report_date, "day0": r.day0,
@@ -249,8 +293,10 @@ def build_features(events: pd.DataFrame, earnings: pd.DataFrame, fundamentals: p
                 "eps_prev_year": eps_prev, "eps_surprise_pct": r.eps_surprise_pct,
                 "price_m2": px, **s, "consensus_excluded": excl,
                 "beat_miss": {1.0: "beat", 0.0: "meet", -1.0: "miss"}.get(beat, "none"),
-                "rev": rev, "rev_prev": rev_prev, "rev_tag": rev_tag,
-                "ni": ni, "ni_prev": ni_prev, "ni_tag": ni_tag, **gf,
+                "rev": pr["cur"], "rev_prev": pr["prev"], "rev_tag": pr["tag"],
+                "ni": pn["cur"], "ni_prev": pn["prev"], "ni_tag": pn["tag"],
+                "rev_filed": pr["cur_filed"], "rev_prev_filed": pr["prev_filed"],
+                "ni_filed": pn["cur_filed"], "ni_prev_filed": pn["prev_filed"], **gf,
             })
     out = conform(pd.DataFrame(rows), "features").sort_values(["ticker", "report_date"]).reset_index(drop=True)
     _log_summary(out)

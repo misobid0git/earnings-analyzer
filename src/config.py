@@ -42,8 +42,10 @@ class Config:
     surprise: dict = field(default_factory=dict)
     analysis: dict = field(default_factory=dict)
     robustness: dict = field(default_factory=dict)
+    corporate_actions: dict = field(default_factory=dict)
     manual_check: dict = field(default_factory=dict)
     root: Path = field(default=ROOT)
+    raw: dict = field(default_factory=dict, repr=False, compare=False)   # весь config.yaml (для хэша, п. 17)
 
     @property
     def tickers(self) -> list[str]:
@@ -103,8 +105,10 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
             surprise=dict(raw.get("surprise") or {}),
             analysis=dict(raw.get("analysis") or {}),
             robustness=dict(raw.get("robustness") or {}),
+            corporate_actions=dict(raw.get("corporate_actions") or {}),
             manual_check=dict(raw.get("manual_check") or {}),
             root=Path(root),
+            raw=dict(raw),
         )
     except KeyError as e:
         raise ConfigError(f"В config.yaml нет обязательного ключа: {e}") from e

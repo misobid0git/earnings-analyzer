@@ -44,6 +44,15 @@ def test_snapshot_is_the_one_numbers_were_fixed_on(cfg, expected):
         "и объясните изменения в PROJECT.md")
 
 
+def test_numbers_were_fixed_on_this_config(cfg, expected):
+    """п. 17 замечаний: числа в headline.json соответствуют текущему config.yaml."""
+    from src.provenance import config_hash
+
+    assert config_hash(cfg) == expected["config_sha256"], (
+        "config.yaml изменился после фиксации чисел: пересчитайте (python -m src.main headline --write) "
+        "и запишите причину в PROJECT.md")
+
+
 def _flat(d, prefix=""):
     for k, v in d.items():
         if isinstance(v, dict):
@@ -53,8 +62,9 @@ def _flat(d, prefix=""):
 
 
 def test_headline_numbers(actual, expected):
-    exp = dict(_flat({k: v for k, v in expected.items() if k != "snapshot_sha256"}))
-    act = dict(_flat({k: v for k, v in actual.items() if k != "snapshot_sha256"}))
+    skip = ("snapshot_sha256", "config_sha256")
+    exp = dict(_flat({k: v for k, v in expected.items() if k not in skip}))
+    act = dict(_flat({k: v for k, v in actual.items() if k not in skip}))
     assert set(act) == set(exp), f"набор чисел изменился: {sorted(set(act) ^ set(exp))}"
     diff = []
     for k, e in exp.items():

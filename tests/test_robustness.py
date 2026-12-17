@@ -152,6 +152,8 @@ def _grid_table(n=150, seed=0):
     t["surprise_source"] = ["consensus"] * (n - 5) + ["sue"] * 5
     t["earnings_source"] = ["alphavantage"] * (n - 10) + ["yfinance"] * 10
     t["time_check_8k"] = ["match"] * (n - 2) + ["conflict"] * 2
+    t["ticker"] = [f"T{i % 15:02d}" for i in range(n)]                      # для кластеров по компаниям (п. 9)
+    t["report_date"] = pd.Timestamp("2023-01-02") + pd.to_timedelta(np.arange(n) * 3, unit="D")
     return t
 
 
