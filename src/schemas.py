@@ -264,6 +264,19 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "t_bias": "float",
         "p_bias": "float",
     },
+    # Сюрприз сверх обычного для компании (excess.excess_analysis).
+    "excess_surprise": {
+        "analysis": "str",             # terciles | regression
+        "spec": "str",                 # surp | surp_excess (трети); surp | excess | decomposition (регрессия)
+        "term": "str",                 # high_minus_low | surp | surp_excess | surp_typical
+        "coef": "float",               # разница CAR третей или коэффициент
+        "t_stat": "float",             # Уэлч (трети) или кластеры по неделе (регрессия)
+        "p_value": "float",
+        "ci_low": "float",             # 95% ДИ, бутстрап компаний целиком
+        "ci_high": "float",
+        "r2": "float",
+        "n": "int",
+    },
     # Бутстрап (замечание преподавателя, декабрь 2026): ДИ трёх главных чисел.
     "bootstrap": {
         "statistic": "str",            # mean_car | high_minus_low | b1_full

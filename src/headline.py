@@ -84,6 +84,18 @@ def compute_headline(res: dict, rob: dict, cfg: Config) -> dict:
         b = rob["bootstrap"].set_index(["statistic", "scheme"])
         h["bootstrap_ci"] = {f"{s}/{k}": {"low": float(b.loc[(s, k), "ci_low"]), "high": float(b.loc[(s, k), "ci_high"])}
                              for s, k in b.index}
+    if "excess_surprise" in rob and len(rob["excess_surprise"]):
+        x = rob["excess_surprise"].set_index(["analysis", "spec", "term"])
+        h["excess"] = {
+            "n": int(x.loc[("regression", "surp", "surp"), "n"]),
+            "terciles_surp": float(x.loc[("terciles", "surp", "high_minus_low"), "coef"]),
+            "terciles_excess": float(x.loc[("terciles", "surp_excess", "high_minus_low"), "coef"]),
+            "r2_surp": float(x.loc[("regression", "surp", "surp"), "r2"]),
+            "r2_excess": float(x.loc[("regression", "excess", "surp_excess"), "r2"]),
+            "b_typical": float(x.loc[("regression", "decomposition", "surp_typical"), "coef"]),
+            "b_excess": float(x.loc[("regression", "decomposition", "surp_excess"), "coef"]),
+            "diff_p": float(x.loc[("regression", "decomposition", "excess_minus_typical"), "p_value"]),
+        }
     if "consensus_accuracy" in res:
         ca = res["consensus_accuracy"].set_index(["level", "key"])
         h["consensus_share_beat"] = float(ca.loc[("all", "all"), "share_beat"])

@@ -249,7 +249,7 @@ def cmd_report(cfg, args) -> int:
     plot_surp_vs_car(res["table"], res["groups"], out / "figures" / "surp_vs_car.png", winsor)
     cases = write_cases(res["table"], res["abnormal_returns"], res["paradox"]["event_id"], out / "cases", cfg)
     if rob is not None:
-        for name in ("placebo", "permutation", "robustness", "bootstrap"):
+        for name in ("placebo", "permutation", "robustness", "bootstrap", "excess_surprise"):
             write_table(rob[name], out / f"{name}.csv", name)
         plot_placebo(rob["placebo_car"], rob["placebo_events"], res["car"], res["events"], model,
                      out / "figures" / "placebo_vs_events.png")

@@ -5,7 +5,7 @@
     "fundamentals": "689c3805a0ef6f4143e54fd4901b8bc0cfddeaa367fcc5e9f55b5b1212b9f12b",
     "prices": "c0922c7a4076342493339600bd177142c5c0b1932100be47658a50a2ccd7357a"
   },
-  "config_sha256": "42a7f9cb7120fb8599a6b006314f2285afe24738b2967eacba3b99929482819e",
+  "config_sha256": "017759a15d02ff5e07ddd596e628357bf710cd73e5a270a1739fae4b3f47de5c",
   "events_total": 600,
   "events_ok": 600,
   "mean_car_main": 0.0009861798433769974,
@@ -100,6 +100,16 @@
       "low": 1.7530325296616744,
       "high": 6.31800855690994
     }
+  },
+  "excess": {
+    "n": 467,
+    "terciles_surp": 0.025261179811540302,
+    "terciles_excess": 0.019103188666491036,
+    "r2_surp": 0.08258698627672467,
+    "r2_excess": 0.06713716107690937,
+    "b_typical": 4.355541754547293,
+    "b_excess": 5.664372198421124,
+    "diff_p": 0.3538230884557721
   },
   "consensus_share_beat": 0.838160136286201,
   "consensus_bias_t": 11.80696443611152

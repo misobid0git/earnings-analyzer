@@ -471,6 +471,7 @@ def stage4_md(rob: dict, cfg: Config) -> list[str]:
         f"b₁ — в {int(b1['n_extreme'])}. Этот тест не опирается на нормальность CAR, которую предполагает t-тест.", "",
         "![Перестановки](figures/permutation_b1.png)", "",
         *bootstrap_md(rob.get("bootstrap"), r),
+        *excess_md(rob.get("excess_surprise"), cfg),
         "### Устойчивость", "",
         "Разница CAR «верхняя − нижняя треть сюрприза» (t Уэлча) и b₁ полной регрессии (t по кластерам недель) "
         "в вариантах расчёта; в вариантах «ошибки кластеризованы» t обоих чисел — по кластерам компаний "
@@ -507,6 +508,47 @@ def bootstrap_md(b: pd.DataFrame | None, r: dict) -> list[str]:
             + ("" if mc["significant"].any() else
                " Средний CAR всех событий по-прежнему неотличим от нуля: эффект — в разнице между третями."), "",
             "![Бутстрап](figures/bootstrap.png)", ""]
+
+
+def excess_md(x: pd.DataFrame | None, cfg: Config) -> list[str]:
+    """Подраздел «Сюрприз сверх обычного для компании»."""
+    if x is None or x.empty:
+        return []
+    e = cfg.surprise["excess"]
+    g = x.set_index(["analysis", "spec", "term"])
+
+    def row(name, key, k=1.0, unit=""):
+        r = g.loc[key]
+        return {"число": name, "значение": f"{k * r.coef:+.2f}{unit}",
+                "t": "—" if pd.isna(r.t_stat) else f"{r.t_stat:.2f}", "p": _p(r.p_value),
+                "95% ДИ (компании)": f"[{k * r.ci_low:+.2f}; {k * r.ci_high:+.2f}]",
+                "R²": "—" if pd.isna(r.r2) else f"{r.r2:.3f}"}
+
+    rows = [row("трети по SURP: верхняя − нижняя, п.п.", ("terciles", "surp", "high_minus_low"), 100),
+            row("трети по «сверх обычного»: верхняя − нижняя, п.п.", ("terciles", "surp_excess", "high_minus_low"), 100),
+            row("регрессия на SURP: b", ("regression", "surp", "surp")),
+            row("регрессия на «сверх обычного»: b", ("regression", "excess", "surp_excess")),
+            row("разложение: b при обычном запасе", ("regression", "decomposition", "surp_typical")),
+            row("разложение: b при «сверх обычного»", ("regression", "decomposition", "surp_excess")),
+            row("разница двух b разложения", ("regression", "decomposition", "excess_minus_typical"))]
+    d = g.loc[("regression", "decomposition", "excess_minus_typical")]
+    r2s, r2e = g.loc[("regression", "surp", "surp"), "r2"], g.loc[("regression", "excess", "surp_excess"), "r2"]
+    same = d.p_value >= ALPHA_REPORT and r2e < r2s
+    return ["### Сюрприз сверх обычного для компании", "",
+            "Компании превышают консенсус в большинстве отчётов, у каждой свой обычный запас. Проверяем, реагирует "
+            "ли рынок только на превышение сверх обычного: обычный запас = средний SURP компании за последние "
+            f"{e['max_prior']} прошлых отчётов (не меньше {e['min_prior']}; только то, что было известно до отчёта), "
+            "«сверх обычного» = SURP − обычный запас. Одна выборка для всех строк: "
+            f"{int(g.loc[('regression', 'surp', 'surp'), 'n'])} событий (первые отчёты каждой компании выпадают). "
+            "Регрессии — с FE квартала и кластерами по неделе; ДИ — бутстрап компаний целиком.", "",
+            _md_table(pd.DataFrame(rows)), "",
+            (f"Гипотеза не подтвердилась: «сверх обычного» объясняет реакцию хуже полного SURP (R² {r2e:.3f} против "
+             f"{r2s:.3f}), а в разложении рынок реагирует и на обычный запас, и на остаток, с близкими коэффициентами "
+             f"(разница {d.coef:+.2f}, p = {_p(d.p_value)}). Рынок не «вычитает» привычный запас компании; "
+             "оговорка: обычный запас оценён по 4–8 кварталам, с шумом, что занижает его коэффициент."
+             if same else
+             f"R² «сверх обычного» {r2e:.3f} против {r2s:.3f} у SURP; разница коэффициентов разложения "
+             f"{d.coef:+.2f} (p = {_p(d.p_value)})."), ""]
 
 
 def robust_text(grid: pd.DataFrame, n_sue_main: int) -> str:

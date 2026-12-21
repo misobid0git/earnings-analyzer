@@ -98,3 +98,5 @@ def test_headline_conclusions(actual):
         assert ci[f"high_minus_low/{scheme}"]["low"] > 0 and ci[f"b1_full/{scheme}"]["low"] > 0
         assert ci[f"mean_car/{scheme}"]["low"] < 0 < ci[f"mean_car/{scheme}"]["high"]
     assert a["consensus_share_beat"] > 0.5 and a["consensus_bias_t"] > 1.96   # консенсус занижен
+    x = a["excess"]   # сюрприз сверх обычного не объясняет реакцию лучше полного SURP
+    assert x["r2_excess"] < x["r2_surp"] and x["diff_p"] > 0.05

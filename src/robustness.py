@@ -425,6 +425,9 @@ def run_robustness(res: dict, tables: dict, cfg: Config) -> dict:
     rt = robustness_table(res["table"], car_all, res["events"], tables["earnings"], cfg)
     grid = robustness_grid(rt, cfg)
     boot = bootstrap(res["table"], cfg)   # свой генератор: числа placebo и перестановок не меняются
+    from .excess import excess_analysis
+
+    excess = excess_analysis(res["table"], cfg)   # свой генератор (bootstrap_seed + 1)
     log.info("Этап 4: placebo %d событий, перестановок %d, вариантов устойчивости %d (устойчивы %d)",
              int((pl["events"]["status"] == "ok").sum()), int(cfg.robustness["permutations"]),
              len(grid), int(grid["robust"].sum()))
@@ -432,4 +435,5 @@ def run_robustness(res: dict, tables: dict, cfg: Config) -> dict:
             "placebo": pl["summary"], "placebo_passed": placebo_passed(pl["summary"], cfg),
             "permutation": perm["summary"], "perm_b1": perm["b1"], "perm_diff": perm["diff"],
             "robustness": grid, "bootstrap": boot["summary"], "boot_draws": boot["draws"],
+            "excess_surprise": excess,
             "table": res["table"]}
