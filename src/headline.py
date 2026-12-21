@@ -75,6 +75,31 @@ def compute_headline(res: dict, rob: dict, cfg: Config) -> dict:
         "robust_variants": {v: bool(r["robust"]) for v, r in grid.iterrows()},
         "robust_b1": {v: float(r["b1"]) for v, r in grid.iterrows()},
     }
+    if "run_up" in set(gt["window"]):   # широкие окна (замечание преподавателя)
+        h["run_up_high_minus_low"] = grp("surprise_tercile", "high_minus_low", window="run_up")
+        h["run_up_high_minus_low_p"] = grp("surprise_tercile", "high_minus_low", window="run_up", col="p_t")
+        h["long_high_minus_low"] = grp("surprise_tercile", "high_minus_low", window="long")
+        h["long_high_minus_low_t"] = grp("surprise_tercile", "high_minus_low", window="long", col="t_stat")
+    if "bootstrap" in rob:
+        b = rob["bootstrap"].set_index(["statistic", "scheme"])
+        h["bootstrap_ci"] = {f"{s}/{k}": {"low": float(b.loc[(s, k), "ci_low"]), "high": float(b.loc[(s, k), "ci_high"])}
+                             for s, k in b.index}
+    if "excess_surprise" in rob and len(rob["excess_surprise"]):
+        x = rob["excess_surprise"].set_index(["analysis", "spec", "term"])
+        h["excess"] = {
+            "n": int(x.loc[("regression", "surp", "surp"), "n"]),
+            "terciles_surp": float(x.loc[("terciles", "surp", "high_minus_low"), "coef"]),
+            "terciles_excess": float(x.loc[("terciles", "surp_excess", "high_minus_low"), "coef"]),
+            "r2_surp": float(x.loc[("regression", "surp", "surp"), "r2"]),
+            "r2_excess": float(x.loc[("regression", "excess", "surp_excess"), "r2"]),
+            "b_typical": float(x.loc[("regression", "decomposition", "surp_typical"), "coef"]),
+            "b_excess": float(x.loc[("regression", "decomposition", "surp_excess"), "coef"]),
+            "diff_p": float(x.loc[("regression", "decomposition", "excess_minus_typical"), "p_value"]),
+        }
+    if "consensus_accuracy" in res:
+        ca = res["consensus_accuracy"].set_index(["level", "key"])
+        h["consensus_share_beat"] = float(ca.loc[("all", "all"), "share_beat"])
+        h["consensus_bias_t"] = float(ca.loc[("all", "all"), "t_bias"])
     return h
 
 

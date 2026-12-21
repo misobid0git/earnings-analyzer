@@ -251,6 +251,45 @@ CONTRACTS: dict[str, dict[str, str]] = {
         "n_extreme": "int",            # перестановок с |stat*| ≥ |stat|
         "p_value": "float",            # (1 + n_extreme) / (1 + n_perm)
     },
+    # Точность консенсуса аналитиков (замечание преподавателя, декабрь 2026; stats.consensus_accuracy).
+    "consensus_accuracy": {
+        "level": "str",                # all | sector | ticker
+        "key": "str",                  # all / название сектора / тикер
+        "n": "int",                    # событий с консенсусом
+        "share_beat": "float",
+        "share_miss": "float",
+        "median_surprise_pct": "float",
+        "mean_surp": "float",          # средний SURP, доля цены (смещение консенсуса)
+        "mean_abs_surp": "float",      # средний |SURP| (неточность консенсуса)
+        "t_bias": "float",
+        "p_bias": "float",
+    },
+    # Сюрприз сверх обычного для компании (excess.excess_analysis).
+    "excess_surprise": {
+        "analysis": "str",             # terciles | regression
+        "spec": "str",                 # surp | surp_excess (трети); surp | excess | decomposition (регрессия)
+        "term": "str",                 # high_minus_low | surp | surp_excess | surp_typical
+        "coef": "float",               # разница CAR третей или коэффициент
+        "t_stat": "float",             # Уэлч (трети) или кластеры по неделе (регрессия)
+        "p_value": "float",
+        "ci_low": "float",             # 95% ДИ, бутстрап компаний целиком
+        "ci_high": "float",
+        "r2": "float",
+        "n": "int",
+    },
+    # Бутстрап (замечание преподавателя, декабрь 2026): ДИ трёх главных чисел.
+    "bootstrap": {
+        "statistic": "str",            # mean_car | high_minus_low | b1_full
+        "scheme": "str",               # event (события независимо) | firm (компании целиком)
+        "real": "float",
+        "boot_mean": "float",
+        "boot_se": "float",            # ст. отклонение бутстрап-распределения = бутстрап-ошибка
+        "ci_low": "float",             # 2,5% перцентиль
+        "ci_high": "float",            # 97,5% перцентиль
+        "n_boot": "int",
+        "p_value": "float",            # 2·min(доля ≤ 0, доля ≥ 0), с поправкой (1 + k) / (1 + n)
+        "significant": "bool",         # 0 вне 95% ДИ
+    },
     # Проверки устойчивости: разница третей и b₁ в вариантах расчёта (этап 4, ТЗ 5.3).
     "robustness": {
         "variant": "str",

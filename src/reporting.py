@@ -26,7 +26,7 @@ GROUP_NAMES = {"low": "хуже ожиданий (нижняя треть)", "mi
                "beat": "EPS выше консенсуса", "meet": "EPS = консенсус", "miss": "EPS ниже консенсуса",
                "beat_minus_miss": "beat − miss"}
 WINDOW_NAMES = {"main": "[0; +1]", "event_main": "[0; +1]", "event_wide": "[−1; +1]",
-                "pre_event": "[−5; −2]", "drift": "[+2; +20]"}
+                "pre_event": "[−5; −2]", "drift": "[+2; +20]", "run_up": "[−10; −1]", "long": "[−10; +20]"}
 
 
 # --------------------------------------------------------------------------- таблица событий
@@ -191,7 +191,9 @@ def case_card(r, ar_event: pd.DataFrame, note: str = "") -> str:
         lines += [f"| Консенсус исключён | {g('consensus_excluded')} |"]
     lines += ["", "## Реакция цены (market model)", "",
               "| Окно | CAR |", "|---|---|"]
-    for w in ("main", "event_wide", "pre_event", "drift"):
+    for w in ("run_up", "pre_event", "main", "event_wide", "drift", "long"):
+        if f"car_{w}" not in r:   # широкие окна необязательны (config.yaml)
+            continue
         lines.append(f"| {w} {WINDOW_NAMES[w]} | {_fmt(g(f'car_{w}'), '{:+.2%}')} |")
     if len(ar_event):
         lines += ["", "| День | Дата | Акция | Рынок | Ожидаемая | AR |", "|---|---|---|---|---|---|"]
@@ -250,7 +252,8 @@ def plot_car_by_group(paths: pd.DataFrame, model: str, out: Path) -> Path:
     ax.axhline(0, color="black", lw=0.8)
     ax.axvline(-0.5, color="black", lw=0.8, ls=":")
     ax.set_xlabel("Торговый день относительно дня 0")
-    ax.set_ylabel("Средний CAR с дня −5, %")
+    first = int(p["rel_day"].min()) if len(p) else 0
+    ax.set_ylabel(f"Средний CAR с дня {first:+d}, %".replace("-", "−"))
     ax.set_title("Средний CAR по третям сюрприза EPS (market model, 95% ДИ)")
     ax.legend(frameon=False, fontsize=9)
     ax.grid(alpha=0.3)
@@ -319,6 +322,40 @@ def plot_placebo(placebo_car: pd.DataFrame, placebo_events: pd.DataFrame, car: p
     ax.set_title(f"Отчёты против случайных дат ({MODEL_NAMES.get(model, model)})")
     ax.legend(frameon=False, fontsize=9)
     ax.grid(alpha=0.3)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, metadata={"Software": None})
+    plt.close(fig)
+    return out
+
+
+BOOT_NAMES = {"mean_car": "средний CAR [0; +1], п.п.", "high_minus_low": "разница «верхняя − нижняя треть», п.п.",
+              "b1_full": "b₁ полной регрессии"}
+SCHEME_NAMES = {"event": "события", "firm": "компании целиком"}
+
+
+def plot_bootstrap(draws: dict, summary: pd.DataFrame, out: Path) -> Path:
+    """Бутстрап-распределения трёх чисел (две схемы), реальное значение, 95% ДИ и ноль."""
+    plt = _plt()
+    stats_ = [s for s in BOOT_NAMES if any(k[0] == s for k in draws)]
+    fig, axes = plt.subplots(1, len(stats_), figsize=(4.2 * len(stats_), 4.6), squeeze=False)
+    colors = {"event": "#1f77b4", "firm": "#e67e22"}
+    for ax, stat in zip(axes[0], stats_):
+        scale = 1.0 if stat == "b1_full" else 100.0
+        for scheme in ("event", "firm"):
+            x = draws.get((stat, scheme))
+            if x is None or not len(x):
+                continue
+            r = summary[(summary["statistic"] == stat) & (summary["scheme"] == scheme)].iloc[0]
+            ax.hist(scale * x, bins=50, density=True, alpha=0.45, color=colors[scheme],
+                    label=f"{SCHEME_NAMES[scheme]}: 95% ДИ [{scale * r.ci_low:.2f}; {scale * r.ci_high:.2f}]")
+        real = summary.loc[summary["statistic"] == stat, "real"].iloc[0]
+        ax.axvline(scale * real, color="black", lw=1.5, label=f"реальное {scale * real:.2f}")
+        ax.axvline(0, color="#c0392b", lw=1, ls="--", label="0")
+        ax.set_title(BOOT_NAMES[stat], fontsize=10)
+        ax.legend(frameon=False, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=1)
+        ax.grid(alpha=0.3)
+    fig.suptitle("Бутстрап: повторные выборки с возвращением", fontsize=11)
     fig.tight_layout()
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, metadata={"Software": None})
@@ -433,6 +470,8 @@ def stage4_md(rob: dict, cfg: Config) -> list[str]:
         f"Разница третей не меньше реальной по модулю — в {int(df['n_extreme'])} из {int(df['n_perm'])} перестановок, "
         f"b₁ — в {int(b1['n_extreme'])}. Этот тест не опирается на нормальность CAR, которую предполагает t-тест.", "",
         "![Перестановки](figures/permutation_b1.png)", "",
+        *bootstrap_md(rob.get("bootstrap"), r),
+        *excess_md(rob.get("excess_surprise"), cfg),
         "### Устойчивость", "",
         "Разница CAR «верхняя − нижняя треть сюрприза» (t Уэлча) и b₁ полной регрессии (t по кластерам недель) "
         "в вариантах расчёта; в вариантах «ошибки кластеризованы» t обоих чисел — по кластерам компаний "
@@ -441,6 +480,75 @@ def stage4_md(rob: dict, cfg: Config) -> list[str]:
         "изменениям, а не к любым: выборка — 30 крупных компаний США за 2021–2025 гг.", "",
         robustness_md(grid), "",
         robust_text(grid, int((res_table["surprise_source"] == "sue").sum())), ""]
+
+
+def bootstrap_md(b: pd.DataFrame | None, r: dict) -> list[str]:
+    """Подраздел «Бутстрап» (замечание преподавателя: placebo в финансах редок, нужна ещё проверка)."""
+    if b is None or b.empty:
+        return []
+    rows = []
+    for x in b.itertuples(index=False):
+        k = 1.0 if x.statistic == "b1_full" else 100.0
+        rows.append({"число": BOOT_NAMES[x.statistic], "схема": SCHEME_NAMES[x.scheme],
+                     "реальное": f"{k * x.real:+.2f}", "бутстрап-ошибка": f"{k * x.boot_se:.2f}",
+                     "95% ДИ": f"[{k * x.ci_low:+.2f}; {k * x.ci_high:+.2f}]", "p": _p(x.p_value),
+                     "0 вне ДИ": "да" if x.significant else "нет"})
+    main = b[b["statistic"].isin(["high_minus_low", "b1_full"])]
+    ok = bool(main["significant"].all())
+    mc = b[b["statistic"] == "mean_car"]
+    return ["### Бутстрап", "",
+            f"События выбираются с возвращением {int(r['bootstrap_draws'])} раз (seed {r['bootstrap_seed']}), "
+            "в каждой выборке числа считаются заново; 95% ДИ — 2,5% и 97,5% перцентили. Схема «компании целиком» "
+            "берёт с возвращением 30 компаний со всеми их отчётами: отчёты одной компании похожи, и такой "
+            "интервал шире и честнее. Бутстрап не предполагает нормальность CAR и — в отличие от перестановок — "
+            "даёт интервал для самого эффекта, а не только p.", "",
+            _md_table(pd.DataFrame(rows)), "",
+            ("Разница третей и b₁ значимы в обеих схемах: 0 вне 95% ДИ, в том числе при выборке компаний целиком."
+             if ok else "Не во всех схемах 0 вне 95% ДИ для разницы третей и b₁ — см. таблицу.")
+            + ("" if mc["significant"].any() else
+               " Средний CAR всех событий по-прежнему неотличим от нуля: эффект — в разнице между третями."), "",
+            "![Бутстрап](figures/bootstrap.png)", ""]
+
+
+def excess_md(x: pd.DataFrame | None, cfg: Config) -> list[str]:
+    """Подраздел «Сюрприз сверх обычного для компании»."""
+    if x is None or x.empty:
+        return []
+    e = cfg.surprise["excess"]
+    g = x.set_index(["analysis", "spec", "term"])
+
+    def row(name, key, k=1.0, unit=""):
+        r = g.loc[key]
+        return {"число": name, "значение": f"{k * r.coef:+.2f}{unit}",
+                "t": "—" if pd.isna(r.t_stat) else f"{r.t_stat:.2f}", "p": _p(r.p_value),
+                "95% ДИ (компании)": f"[{k * r.ci_low:+.2f}; {k * r.ci_high:+.2f}]",
+                "R²": "—" if pd.isna(r.r2) else f"{r.r2:.3f}"}
+
+    rows = [row("трети по SURP: верхняя − нижняя, п.п.", ("terciles", "surp", "high_minus_low"), 100),
+            row("трети по «сверх обычного»: верхняя − нижняя, п.п.", ("terciles", "surp_excess", "high_minus_low"), 100),
+            row("регрессия на SURP: b", ("regression", "surp", "surp")),
+            row("регрессия на «сверх обычного»: b", ("regression", "excess", "surp_excess")),
+            row("разложение: b при обычном запасе", ("regression", "decomposition", "surp_typical")),
+            row("разложение: b при «сверх обычного»", ("regression", "decomposition", "surp_excess")),
+            row("разница двух b разложения", ("regression", "decomposition", "excess_minus_typical"))]
+    d = g.loc[("regression", "decomposition", "excess_minus_typical")]
+    r2s, r2e = g.loc[("regression", "surp", "surp"), "r2"], g.loc[("regression", "excess", "surp_excess"), "r2"]
+    same = d.p_value >= ALPHA_REPORT and r2e < r2s
+    return ["### Сюрприз сверх обычного для компании", "",
+            "Компании превышают консенсус в большинстве отчётов, у каждой свой обычный запас. Проверяем, реагирует "
+            "ли рынок только на превышение сверх обычного: обычный запас = средний SURP компании за последние "
+            f"{e['max_prior']} прошлых отчётов (не меньше {e['min_prior']}; только то, что было известно до отчёта), "
+            "«сверх обычного» = SURP − обычный запас. Одна выборка для всех строк: "
+            f"{int(g.loc[('regression', 'surp', 'surp'), 'n'])} событий (первые отчёты каждой компании выпадают). "
+            "Регрессии — с FE квартала и кластерами по неделе; ДИ — бутстрап компаний целиком.", "",
+            _md_table(pd.DataFrame(rows)), "",
+            (f"Гипотеза не подтвердилась: «сверх обычного» объясняет реакцию хуже полного SURP (R² {r2e:.3f} против "
+             f"{r2s:.3f}), а в разложении рынок реагирует и на обычный запас, и на остаток, с близкими коэффициентами "
+             f"(разница {d.coef:+.2f}, p = {_p(d.p_value)}). Рынок не «вычитает» привычный запас компании; "
+             "оговорка: обычный запас оценён по 4–8 кварталам, с шумом, что занижает его коэффициент."
+             if same else
+             f"R² «сверх обычного» {r2e:.3f} против {r2s:.3f} у SURP; разница коэффициентов разложения "
+             f"{d.coef:+.2f} (p = {_p(d.p_value)})."), ""]
 
 
 def robust_text(grid: pd.DataFrame, n_sue_main: int) -> str:
@@ -521,6 +629,81 @@ def regression_md(reg: pd.DataFrame) -> str:
     return _md_table(pd.DataFrame(rows))
 
 
+WIDE_WINDOWS = ("run_up", "pre_event", "main", "drift", "long")
+
+
+def wide_window_md(car_tests: pd.DataFrame, gt: pd.DataFrame, model: str) -> list[str]:
+    """Раздел «Широкое окно» (замечание преподавателя): средний CAR всех событий и третей сюрприза
+    от −10 до +20 торговых дней. Пусто, если широкие окна не заданы в config.yaml."""
+    wins = [w for w in WIDE_WINDOWS if w in set(car_tests["window"])]
+    if "run_up" not in wins:
+        return []
+    ct = car_tests[car_tests["model"] == model].set_index("window")
+    rows = [{"окно": f"{w} {WINDOW_NAMES[w]}", "N": int(ct.loc[w, "n"]), "ср. CAR, %": f"{100 * ct.loc[w, 'mean']:+.2f}",
+             "t": f"{ct.loc[w, 't_stat']:.2f}", "p(t)": _p(ct.loc[w, "p_t"]), "p(BMP)": _p(ct.loc[w, "p_bmp"])}
+            for w in wins]
+    g = gt[(gt["grouping"] == "surprise_tercile") & (gt["model"] == model)].set_index(["group", "window"])
+
+    def diff(w):
+        return g.loc[("high_minus_low", w)] if ("high_minus_low", w) in g.index else None
+
+    ru, mn = diff("run_up"), diff("main")
+    text = []
+    if ru is not None and mn is not None:
+        sig = ru["p_t"] < ALPHA_REPORT
+        text = [f"За 10 торговых дней до отчёта разница «верхняя − нижняя треть» — {100 * ru['mean']:+.2f} п.п. "
+                f"(t = {ru['t_stat']:.2f}, p = {_p(ru['p_t'])}), в окне [0; +1] — {100 * mn['mean']:+.2f} п.п. "
+                f"(t = {mn['t_stat']:.2f}). "
+                + ("До отчёта цена уже частично двигалась в сторону будущего сюрприза: часть информации "
+                   "рынок получал раньше (прогнозы, отчёты конкурентов, утечки), но основная реакция — в дни отчёта."
+                   if sig and np.sign(ru["mean"]) == np.sign(mn["mean"]) else
+                   "До отчёта цена не «знала» будущий сюрприз: значимой разницы между третями нет, "
+                   "реакция начинается в день 0."), ""]
+    return ["## Широкое окно: что было до и после отчёта", "",
+            "Кроме основного окна [0; +1], CAR считается за 10 торговых дней до отчёта [−10; −1] и за весь период "
+            "[−10; +20]. Окна начинаются с −10, потому что оценочное окно модели кончается на −11.", "",
+            _md_table(pd.DataFrame(rows)), "",
+            "По третям сюрприза:", "",
+            group_md(gt, "surprise_tercile", model, windows=tuple(wins)), "", *text,
+            "Кривые CAR по дням от −10 до +20 — на графике «CAR по третям сюрприза» выше.", ""]
+
+
+SECTOR_NAMES = {"Technology": "Технологии", "Financials": "Финансы", "Health Care": "Здравоохранение",
+                "Consumer": "Потребительский", "Industrials": "Промышленность", "Energy": "Энергетика", "all": "все"}
+
+
+def consensus_md(ca: pd.DataFrame) -> list[str]:
+    """Раздел «Точность консенсуса» (замечание преподавателя про имена аналитиков)."""
+    if ca.empty:
+        return []
+
+    def fmt(d, first):
+        return _md_table(pd.DataFrame([{first: SECTOR_NAMES.get(r.key, r.key), "N": r.n,
+                                         "EPS выше конс.": f"{100 * r.share_beat:.0f}%",
+                                         "ниже": f"{100 * r.share_miss:.0f}%",
+                                         "медиана сюрприза": f"{r.median_surprise_pct:+.1f}%",
+                                         "ср. ошибка, % цены": f"{100 * r.mean_surp:+.3f}",
+                                         "ср. |ошибка|, % цены": f"{100 * r.mean_abs_surp:.3f}",
+                                         "t (смещение)": f"{r.t_bias:.2f}"} for r in d.itertuples(index=False)]))
+
+    top = ca[ca["level"].isin(["all", "sector"])]
+    tick = ca[ca["level"] == "ticker"].sort_values("mean_abs_surp")
+    a = ca[ca["level"] == "all"].iloc[0]
+    best = ", ".join(tick["key"].head(5))
+    worst = ", ".join(tick["key"].tail(5)[::-1])
+    unbiased = ", ".join(tick.loc[tick["p_bias"] >= ALPHA_REPORT, "key"]) or "нет"
+    return ["## Точность консенсуса аналитиков", "",
+            "Alpha Vantage отдаёт консенсус — среднюю оценку всех аналитиков, без имён и без оценок отдельных "
+            "аналитиков. Поэтому «какому аналитику верить» по этим данным не проверить (нужны поимённые "
+            "оценки, например I/B/E/S Detail через WRDS — платно). Проверяем, насколько точен сам консенсус "
+            "по секторам и компаниям. Ошибка = SURP = (EPS − консенсус) / цена; > 0 — консенсус занижен.", "",
+            fmt(top, "сектор"), "",
+            f"Консенсус систематически занижен: EPS выше консенсуса в {100 * a.share_beat:.0f}% событий, "
+            f"средняя ошибка значимо больше нуля (t = {a.t_bias:.2f}). Компании «бьют» прогноз так часто, что "
+            "превышение консенсуса — норма, и рынок реагирует на его размер, а не на сам факт beat. "
+            f"Точнее всего консенсус у {best}; менее точен у {worst}. Без значимого смещения: {unbiased}.", ""]
+
+
 def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None) -> Path:
     """output/report.md: выборка, группы, регрессия, RQ5, карточки и (если дан rob) проверки этапа 4."""
     model = cfg.analysis["model"]
@@ -548,8 +731,10 @@ def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None)
              f"{int((t['beat_miss'] == 'miss').sum())} событий из {len(t)}.", "",
              group_md(gt, "surprise_tercile", model), "",
              "![CAR по группам](figures/car_by_group.png)", "",
+             *(wide_window_md(res["car_tests"], gt, model) if "car_tests" in res else []),
              "## CAR по факту beat / miss (EPS выше / ниже консенсуса)", "",
              group_md(gt, "beat_miss", model), "",
+             *(consensus_md(res["consensus_accuracy"]) if "consensus_accuracy" in res else []),
              "## RQ2–RQ3. Регрессия CAR основного окна", "",
              "CAR = a + b₁·SURP + b₂·рост выручки + b₃·рост прибыли + b₄·изменение маржи + FE квартала. "
              "Одна выборка для всех спецификаций; переменные винзоризованы по 1/99%; ошибки кластеризованы "

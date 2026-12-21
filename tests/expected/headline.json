@@ -5,7 +5,7 @@
     "fundamentals": "689c3805a0ef6f4143e54fd4901b8bc0cfddeaa367fcc5e9f55b5b1212b9f12b",
     "prices": "c0922c7a4076342493339600bd177142c5c0b1932100be47658a50a2ccd7357a"
   },
-  "config_sha256": "710426afaa4fd6d7fe7675d6aaa12f37938b0b3280198a4e5b1897045b254c87",
+  "config_sha256": "017759a15d02ff5e07ddd596e628357bf710cd73e5a270a1739fae4b3f47de5c",
   "events_total": 600,
   "events_ok": 600,
   "mean_car_main": 0.0009861798433769974,
@@ -70,5 +70,47 @@
     "no_confounded_8k": 3.4326598043802625,
     "cluster_firm": 3.6159376262694094,
     "cluster_firm_week": 3.6159376262694094
-  }
+  },
+  "run_up_high_minus_low": 0.0012292306175093381,
+  "run_up_high_minus_low_p": 0.7773880271420243,
+  "long_high_minus_low": 0.03212828419323425,
+  "long_high_minus_low_t": 3.3836475421875356,
+  "bootstrap_ci": {
+    "mean_car/event": {
+      "low": -0.0030748711404185295,
+      "high": 0.005088444087179137
+    },
+    "high_minus_low/event": {
+      "low": 0.012686560015349563,
+      "high": 0.03250123108584975
+    },
+    "b1_full/event": {
+      "low": 1.9902769173584054,
+      "high": 5.382445879416444
+    },
+    "mean_car/firm": {
+      "low": -0.003393357380891893,
+      "high": 0.005225371164539394
+    },
+    "high_minus_low/firm": {
+      "low": 0.011637907347641495,
+      "high": 0.034380748966799525
+    },
+    "b1_full/firm": {
+      "low": 1.7530325296616744,
+      "high": 6.31800855690994
+    }
+  },
+  "excess": {
+    "n": 467,
+    "terciles_surp": 0.025261179811540302,
+    "terciles_excess": 0.019103188666491036,
+    "r2_surp": 0.08258698627672467,
+    "r2_excess": 0.06713716107690937,
+    "b_typical": 4.355541754547293,
+    "b_excess": 5.664372198421124,
+    "diff_p": 0.3538230884557721
+  },
+  "consensus_share_beat": 0.838160136286201,
+  "consensus_bias_t": 11.80696443611152
 }

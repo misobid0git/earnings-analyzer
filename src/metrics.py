@@ -29,7 +29,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .config import EVENT_WINDOWS, Config
+from .config import Config, event_windows
 from .events import trading_calendar
 from .schemas import conform, empty
 
@@ -122,7 +122,7 @@ def car_sd(model: str, est: dict, mkt_window: np.ndarray) -> float:
 
 
 def _windows(cfg: Config) -> dict[str, tuple[int, int]]:
-    return {name: (int(cfg.windows[name][0]), int(cfg.windows[name][1])) for name in EVENT_WINDOWS}
+    return {name: (int(cfg.windows[name][0]), int(cfg.windows[name][1])) for name in event_windows(cfg.windows)}
 
 
 def event_study(events: pd.DataFrame, prices: pd.DataFrame, cfg: Config,

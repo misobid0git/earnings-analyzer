@@ -15,7 +15,7 @@ from pathlib import Path
 
 PUBLISHED_TABLES = (
     "events.csv", "car_tests.csv", "group_tests.csv", "regression.csv", "placebo.csv", "permutation.csv",
-    "robustness.csv", "surprise_checks.csv", "eps_audit_tickers.csv", "price_actions.csv",
+    "robustness.csv", "bootstrap.csv", "consensus_accuracy.csv", "excess_surprise.csv", "surprise_checks.csv", "eps_audit_tickers.csv", "price_actions.csv",
 )
 PUBLISHED_FILES = ("report.md", "run_manifest.json", *PUBLISHED_TABLES)
 PUBLISHED_DIRS = ("figures",)

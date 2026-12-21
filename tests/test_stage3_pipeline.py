@@ -82,12 +82,12 @@ def test_regression_uses_one_sample_and_clusters(res):
 
 def test_car_paths_cover_configured_days(res):
     p = res["car_paths"]
-    assert p["rel_day"].min() == -5 and p["rel_day"].max() == 20
-    # первая точка кривой = средний AR дня −5 (накопление начинается с него)
+    assert p["rel_day"].min() == -10 and p["rel_day"].max() == 20
+    # первая точка кривой = средний AR дня −10 (накопление начинается с него)
     ar = res["abnormal_returns"]
-    first = p[(p["grouping"] == "surprise_tercile") & (p["rel_day"] == -5) & (p["model"] == "market_model")]
+    first = p[(p["grouping"] == "surprise_tercile") & (p["rel_day"] == -10) & (p["model"] == "market_model")]
     ids = res["groups"].query("grouping == 'surprise_tercile' and group == 'high'")["event_id"]
-    a = ar[(ar["model"] == "market_model") & (ar["rel_day"] == -5) & ar["event_id"].isin(ids)]["ar"].mean()
+    a = ar[(ar["model"] == "market_model") & (ar["rel_day"] == -10) & ar["event_id"].isin(ids)]["ar"].mean()
     assert first.set_index("group").loc["high", "mean_car"] == pytest.approx(a)
 
 
