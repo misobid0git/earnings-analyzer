@@ -1,11 +1,11 @@
 {
-  "created_utc": "2026-12-17T14:40:43Z",
+  "created_utc": "2026-12-21T15:55:22Z",
   "code_version": "1.1.0",
   "git": {
-    "commit": "8191e27992983e88fdf2bc68c7e5caf8e6847efa",
+    "commit": "fe8fe2ce9a59974c4a01d2d9691250d825f85c61",
     "dirty": false
   },
-  "config_sha256": "710426afaa4fd6d7fe7675d6aaa12f37938b0b3280198a4e5b1897045b254c87",
+  "config_sha256": "42a7f9cb7120fb8599a6b006314f2285afe24738b2967eacba3b99929482819e",
   "snapshot_sha256": {
     "earnings": "146159af64b276edbe37bba7ab8e7b42f9084809894cb055402937f684dca59d",
     "filings_8k": "275e2f65cf233f88ca29eef188fa113bb6962e7b9c6c1aea202553cab37d4108",
