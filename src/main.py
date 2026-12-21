@@ -184,7 +184,7 @@ def run_analysis(tables: dict, cfg) -> dict:
     """Этап 3 целиком: event study → характеристики → группы → тесты → регрессия → «парадоксы»."""
     from .fundamentals import build_features, surprise_checks
     from .reporting import analysis_table, group_table, paradox_events
-    from .stats import car_paths, group_tests, run_regressions
+    from .stats import car_paths, consensus_accuracy, group_tests, run_regressions
 
     res = run_event_study(tables, cfg)
     a = cfg.analysis
@@ -216,13 +216,14 @@ def run_analysis(tables: dict, cfg) -> dict:
         "car_paths": car_paths(res["abnormal_returns"], groups, days, res["events"]),
         "regression": run_regressions(table, tuple(float(x) for x in a["winsorize"]), bool(a["quarter_fe"])),
         "paradox": paradox_events(table, cfg),
+        "consensus_accuracy": consensus_accuracy(table, {c.ticker: c.sector for c in cfg.companies}),
     })
     return res
 
 
 def cmd_report(cfg, args) -> int:
-    from .reporting import (build_report, plot_car_by_group, plot_permutation, plot_placebo, plot_surp_vs_car,
-                            regression_md, write_cases)
+    from .reporting import (build_report, plot_bootstrap, plot_car_by_group, plot_permutation, plot_placebo,
+                            plot_surp_vs_car, regression_md, write_cases)
     from .robustness import run_robustness
     from .validate import DataValidationError
 
@@ -236,7 +237,7 @@ def cmd_report(cfg, args) -> int:
     out = cfg.path("output")
     out.mkdir(parents=True, exist_ok=True)
     for name in ("events", "estimation", "abnormal_returns", "car", "car_tests",
-                 "features", "group_tests", "car_paths", "regression"):
+                 "features", "group_tests", "car_paths", "regression", "consensus_accuracy"):
         write_table(res[name], out / f"{name}.csv", name)
     write_table(res["surprise_checks"], out / "surprise_checks.csv", "data_quality_report")
     write_table(res["eps_audit"], out / "eps_audit.csv", "eps_audit")
@@ -248,12 +249,13 @@ def cmd_report(cfg, args) -> int:
     plot_surp_vs_car(res["table"], res["groups"], out / "figures" / "surp_vs_car.png", winsor)
     cases = write_cases(res["table"], res["abnormal_returns"], res["paradox"]["event_id"], out / "cases", cfg)
     if rob is not None:
-        for name in ("placebo", "permutation", "robustness"):
+        for name in ("placebo", "permutation", "robustness", "bootstrap"):
             write_table(rob[name], out / f"{name}.csv", name)
         plot_placebo(rob["placebo_car"], rob["placebo_events"], res["car"], res["events"], model,
                      out / "figures" / "placebo_vs_events.png")
         b1 = rob["permutation"].set_index("statistic").loc["b1_full"]
         plot_permutation(rob["perm_b1"], float(b1["real"]), float(b1["p_value"]), out / "figures" / "permutation_b1.png")
+        plot_bootstrap(rob["boot_draws"], rob["bootstrap"], out / "figures" / "bootstrap.png")
     from .provenance import provenance
 
     res["provenance"] = provenance(cfg)

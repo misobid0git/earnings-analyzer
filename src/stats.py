@@ -296,3 +296,42 @@ def run_regressions(data: pd.DataFrame, winsor: tuple[float, float], quarter_fe:
                          "t_stat": r["t"][j], "p_value": r["p"][j], "n": r["n"], "n_clusters": r["n_clusters"],
                          "r2": r["r2"], "r2_adj": r["r2_adj"]})
     return conform(pd.DataFrame(rows), "regression")
+
+
+# --------------------------------------------------------------------------- точность консенсуса
+
+
+def consensus_accuracy(table: pd.DataFrame, sector_of: dict[str, str]) -> pd.DataFrame:
+    """Насколько точен консенсус аналитиков по компаниям, секторам и в целом (замечание преподавателя:
+    «кому из аналитиков можно доверять»).
+
+    В Alpha Vantage консенсус — среднее по всем аналитикам, без имён, поэтому точность отдельного
+    аналитика не измерить; измеряем точность консенсуса. Только события, где сюрприз посчитан от
+    консенсуса (surprise_source == consensus). Ошибка консенсуса в % цены — SURP: устойчивее
+    surprisePercentage, который взрывается при консенсусе около нуля.
+
+    * share_beat / share_miss — доля событий с EPS выше / ниже консенсуса;
+    * median_surprise_pct — медиана surprisePercentage источника;
+    * mean_surp, mean_abs_surp — средняя ошибка и средняя абсолютная ошибка в % цены (смещение и точность);
+    * t_bias, p_bias — t-тест «средний SURP = 0»: значимо > 0 → консенсус систематически занижен.
+    """
+    d = table[table["surprise_source"] == "consensus"].dropna(subset=["surp"]).copy()
+    d["sector"] = d["ticker"].map(sector_of).fillna("unknown")
+    rows = []
+
+    def row(level, key, g):
+        t, p = t_test(g["surp"]) if len(g) >= 2 else (np.nan, np.nan)
+        rows.append({"level": level, "key": key, "n": len(g),
+                     "share_beat": float((g["beat_miss"] == "beat").mean()) if len(g) else np.nan,
+                     "share_miss": float((g["beat_miss"] == "miss").mean()) if len(g) else np.nan,
+                     "median_surprise_pct": float(g["eps_surprise_pct"].median()) if len(g) else np.nan,
+                     "mean_surp": float(g["surp"].mean()) if len(g) else np.nan,
+                     "mean_abs_surp": float(g["surp"].abs().mean()) if len(g) else np.nan,
+                     "t_bias": t, "p_bias": p})
+
+    row("all", "all", d)
+    for key, g in d.groupby("sector", sort=True):
+        row("sector", key, g)
+    for key, g in d.groupby("ticker", sort=True):
+        row("ticker", key, g)
+    return conform(pd.DataFrame(rows), "consensus_accuracy") if rows else empty("consensus_accuracy")

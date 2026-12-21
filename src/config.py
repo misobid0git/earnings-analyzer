@@ -131,11 +131,19 @@ def parse_config(raw: dict, root: Path = ROOT) -> Config:
 
 
 EVENT_WINDOWS = ("event_main", "event_wide", "pre_event", "drift")
+# Широкие окна (замечание преподавателя, декабрь 2026): необязательны, считаются, если заданы в config.yaml.
+# run_up — 10 дней до отчёта (утечка информации, «разгон» цены), long — вся картина от −10 до +20.
+OPTIONAL_WINDOWS = ("run_up", "long")
+
+
+def event_windows(w: dict) -> tuple[str, ...]:
+    """Имена событийных окон расчёта: обязательные + необязательные, заданные в config.yaml."""
+    return EVENT_WINDOWS + tuple(n for n in OPTIONAL_WINDOWS if n in w)
 
 
 def _check_windows(w: dict) -> None:
     """Окна заданы парами [начало, конец] и не пересекаются с оценочным окном."""
-    for name in ("estimation", *EVENT_WINDOWS):
+    for name in ("estimation", *event_windows(w)):
         if name not in w:
             raise ConfigError(f"windows.{name} не задано в config.yaml")
         a, b = w[name]
@@ -144,7 +152,7 @@ def _check_windows(w: dict) -> None:
     if "required_prices" not in w:
         raise ConfigError("windows.required_prices не задано в config.yaml (окно, где пропуск цены исключает событие)")
     est_end = int(w["estimation"][1])
-    first_event_day = min(int(w[n][0]) for n in EVENT_WINDOWS)
+    first_event_day = min(int(w[n][0]) for n in event_windows(w))
     if est_end >= first_event_day:
         raise ConfigError("Оценочное окно должно заканчиваться раньше всех событийных окон")
     if int(w.get("min_estimation_obs", 0)) < 3:

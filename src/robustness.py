@@ -8,6 +8,11 @@
 * `permutation_test` — сюрприз случайно переставляется между событиями
   `robustness.permutations` раз; реальные b₁ (полная регрессия) и разница CAR
   «верхняя − нижняя треть» сравниваются с распределением из перестановок.
+* `bootstrap` — доверительные интервалы (95%, перцентильные) для среднего CAR[0; +1],
+  разницы «верхняя − нижняя треть» и b₁ из повторных выборок с возвращением. Две схемы:
+  «события» (каждое событие независимо) и «компании» (компания берётся целиком со всеми её
+  отчётами: учитывает, что отчёты одной компании похожи). Свой генератор
+  (`robustness.bootstrap_seed`), поэтому placebo и перестановки от него не зависят.
 * `robustness_grid` — те же два вывода (разница третей и b₁) в вариантах: три модели ×
   два окна, без винзоризации, SUE вместо SURP, разные подвыборки. Вариант «устойчив»,
   если знак и значимость на 5% совпадают с основным расчётом.
@@ -176,6 +181,96 @@ def permutation_test(table: pd.DataFrame, cfg: Config, rng: np.random.Generator)
     return {"summary": summary, "b1": b_perm, "diff": diff_perm}
 
 
+# --------------------------------------------------------------------------- бутстрап
+
+
+BOOT_SCHEMES = ("event", "firm")
+BOOT_STATS = ("mean_car", "high_minus_low", "b1_full")
+
+
+def _boot_index(groups: np.ndarray, scheme: str, rng: np.random.Generator) -> np.ndarray:
+    """Номера строк одной бутстрап-выборки. event — n строк с возвращением; firm — столько же
+    компаний с возвращением, каждая со всеми своими строками (кластерный бутстрап)."""
+    n = len(groups)
+    if scheme == "event":
+        return rng.integers(0, n, size=n)
+    if scheme == "firm":
+        firms = np.unique(groups)
+        pick = rng.choice(firms, size=len(firms), replace=True)
+        rows = {f: np.flatnonzero(groups == f) for f in firms}
+        return np.concatenate([rows[f] for f in pick])
+    raise ValueError(f"Неизвестная схема бутстрапа {scheme}")
+
+
+def bootstrap(table: pd.DataFrame, cfg: Config, rng: np.random.Generator | None = None) -> dict:
+    """Бутстрап (замечание преподавателя к placebo): распределение трёх главных чисел при повторных
+    выборках с возвращением.
+
+    * mean_car — средний CAR основного окна по всем событиям в расчёте;
+    * high_minus_low — разница средних CAR «верхняя − нижняя треть сюрприза» (трети пересчитываются
+      в каждой выборке, как в основном расчёте);
+    * b1_full — b₁ полной регрессии (та же выборка, винзоризация и FE квартала, что в основной).
+
+    ДИ — 2,5% и 97,5% перцентили. p — двусторонний: 2·min(доля stat* ≤ 0, доля stat* ≥ 0)
+    с поправкой (1 + k) / (1 + n), не больше 1. «Значим», если 0 вне ДИ.
+    """
+    from .config import ConfigError
+
+    r = cfg.robustness
+    if missing := [k for k in ("bootstrap_seed", "bootstrap_draws") if k not in r]:
+        raise ConfigError(f"В config.yaml нет ключей robustness: {missing}")
+    n = int(r["bootstrap_draws"])
+    rng = rng if rng is not None else np.random.default_rng(int(r["bootstrap_seed"]))
+    a = cfg.analysis
+    ng = int(a["surprise_groups"])
+
+    m = table.dropna(subset=["car"])
+    mc, mt = m["car"].to_numpy(), m["ticker"].to_numpy()
+    g = table.dropna(subset=["car", "surprise"])
+    gc, gs, gt = g["car"].to_numpy(), g["surprise"].to_numpy(), g["ticker"].to_numpy()
+    d = regression_sample(table, tuple(float(x) for x in a["winsorize"]))
+    terms = SPECS["full"]
+    j = 1 + terms.index("surprise")
+    X, y, dt = _design(d, terms, bool(a["quarter_fe"])), d["car"].to_numpy(), d["ticker"].to_numpy()
+    do_reg = len(d) > X.shape[1]
+    do_diff = len(g) >= 2 * ng
+
+    def b1(idx=None):
+        Xi, yi = (X, y) if idx is None else (X[idx], y[idx])
+        return float(np.linalg.lstsq(Xi, yi, rcond=None)[0][j])
+
+    real = {"mean_car": float(mc.mean()) if len(mc) else np.nan,
+            "high_minus_low": _tercile_diff(gc, gs, ng) if do_diff else np.nan,
+            "b1_full": b1() if do_reg else np.nan}
+    draws = {}
+    rows = []
+    for scheme in BOOT_SCHEMES:
+        out = {k: np.full(n, np.nan) for k in BOOT_STATS}
+        for k in range(n):
+            if len(mc):
+                out["mean_car"][k] = mc[_boot_index(mt, scheme, rng)].mean()
+            if do_diff:
+                i = _boot_index(gt, scheme, rng)
+                out["high_minus_low"][k] = _tercile_diff(gc[i], gs[i], ng)
+            if do_reg:
+                out["b1_full"][k] = b1(_boot_index(dt, scheme, rng))
+        for stat in BOOT_STATS:
+            x = out[stat][~np.isnan(out[stat])]
+            draws[(stat, scheme)] = x
+            if not len(x):
+                rows.append({"statistic": stat, "scheme": scheme, "real": real[stat], "boot_mean": np.nan,
+                             "boot_se": np.nan, "ci_low": np.nan, "ci_high": np.nan, "n_boot": 0,
+                             "p_value": np.nan, "significant": False})
+                continue
+            lo, hi = np.quantile(x, [0.025, 0.975])
+            k_tail = min(int((x <= 0).sum()), int((x >= 0).sum()))
+            rows.append({"statistic": stat, "scheme": scheme, "real": real[stat], "boot_mean": float(x.mean()),
+                         "boot_se": float(x.std(ddof=1)), "ci_low": float(lo), "ci_high": float(hi),
+                         "n_boot": len(x), "p_value": float(min(1.0, 2 * (1 + k_tail) / (1 + len(x)))),
+                         "significant": bool(lo > 0 or hi < 0)})
+    return {"summary": conform(pd.DataFrame(rows), "bootstrap"), "draws": draws}
+
+
 # --------------------------------------------------------------------------- устойчивость
 
 
@@ -329,10 +424,12 @@ def run_robustness(res: dict, tables: dict, cfg: Config) -> dict:
     perm = permutation_test(res["table"], cfg, rng)
     rt = robustness_table(res["table"], car_all, res["events"], tables["earnings"], cfg)
     grid = robustness_grid(rt, cfg)
+    boot = bootstrap(res["table"], cfg)   # свой генератор: числа placebo и перестановок не меняются
     log.info("Этап 4: placebo %d событий, перестановок %d, вариантов устойчивости %d (устойчивы %d)",
              int((pl["events"]["status"] == "ok").sum()), int(cfg.robustness["permutations"]),
              len(grid), int(grid["robust"].sum()))
     return {"car_all": car_all, "placebo_events": pl["events"], "placebo_car": pl["car"],
             "placebo": pl["summary"], "placebo_passed": placebo_passed(pl["summary"], cfg),
             "permutation": perm["summary"], "perm_b1": perm["b1"], "perm_diff": perm["diff"],
-            "robustness": grid, "table": res["table"]}
+            "robustness": grid, "bootstrap": boot["summary"], "boot_draws": boot["draws"],
+            "table": res["table"]}

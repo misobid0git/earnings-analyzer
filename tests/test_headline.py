@@ -90,3 +90,11 @@ def test_headline_conclusions(actual):
     assert a["perm_b1_p"] < 0.01 and a["perm_diff_p"] < 0.01
     robust = a["robust_variants"]
     assert all(v for k, v in robust.items() if k != "sue") and not robust["sue"]
+    # Замечания преподавателя (декабрь 2026)
+    assert a["run_up_high_minus_low_p"] > 0.05                  # до отчёта цена не «знает» сюрприз
+    assert a["long_high_minus_low_t"] > 1.96                    # в окне [−10; +20] разница сохраняется
+    ci = a["bootstrap_ci"]
+    for scheme in ("event", "firm"):                            # бутстрап: 0 вне 95% ДИ
+        assert ci[f"high_minus_low/{scheme}"]["low"] > 0 and ci[f"b1_full/{scheme}"]["low"] > 0
+        assert ci[f"mean_car/{scheme}"]["low"] < 0 < ci[f"mean_car/{scheme}"]["high"]
+    assert a["consensus_share_beat"] > 0.5 and a["consensus_bias_t"] > 1.96   # консенсус занижен
