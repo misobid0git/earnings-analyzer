@@ -205,6 +205,7 @@ def run_analysis(tables: dict, cfg) -> dict:
     days = tuple(int(x) for x in a["path_days"])
     res.update({
         "features": feats,
+        "earnings_sources": sorted(tables["earnings"]["source"].unique()),
         "surprise_checks": pd.concat([surprise_checks(feats, cfg), quality_rows(audit, audit_t)], ignore_index=True),
         "eps_audit": audit,
         "eps_audit_tickers": audit_t,
