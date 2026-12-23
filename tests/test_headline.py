@@ -84,7 +84,7 @@ def test_headline_conclusions(actual):
     assert a["events_ok"] == 600
     assert a["tercile_low_car"] < 0 < a["tercile_high_car"] and a["high_minus_low_t"] > 1.96       # RQ1
     assert a["b1_full"] > 0 and a["b1_full_t"] > 1.96 and a["r2_surp"] > a["r2_growth"]           # RQ2
-    assert a["drift_high_minus_low_p"] > 0.05                                                      # RQ4: дрейфа нет
+    assert a["drift_high_minus_low_p"] > 0.05                                                      # RQ4: в основной модели дрейф незначим
     assert a["paradox_explained"] / a["paradox_n"] < 0.5                                         # RQ5 не подтверждён
     assert a["placebo_passed"] and abs(a["placebo_share_sig"] - 0.05) < 0.02                       # placebo (ТЗ 7)
     assert a["perm_b1_p"] < 0.01 and a["perm_diff_p"] < 0.01

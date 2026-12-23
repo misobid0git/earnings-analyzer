@@ -668,6 +668,30 @@ def wide_window_md(car_tests: pd.DataFrame, gt: pd.DataFrame, model: str) -> lis
             "Кривые CAR по дням от −10 до +20 — на графике «CAR по третям сюрприза» выше.", ""]
 
 
+def drift_md(gt: pd.DataFrame, windows_cfg: dict) -> list[str]:
+    """Раздел «RQ4. Дрейф»: разница третей в окне drift во всех посчитанных моделях, а не только в основной."""
+    g = gt[(gt["grouping"] == "surprise_tercile") & (gt["group"] == "high_minus_low") & (gt["window"] == "drift")]
+    if g.empty:
+        return []
+    rows = [{"модель": MODEL_NAMES.get(r.model, r.model), "N": r.n, "верхняя − нижняя, п.п.": f"{100 * r.mean:+.2f}",
+             "t": f"{r.t_stat:.2f}", "p": _p(r.p_t)} for r in g.itertuples(index=False)]
+    sig = g[g["p_t"] < ALPHA_REPORT]
+    if sig.empty:
+        text = ("Ни в одной модели разница не значима на 5%: дрейф не обнаружен. Это не доказывает, что его нет: "
+                "выборка небольшая.")
+    elif len(sig) == len(g):
+        text = "Разница значима на 5% во всех моделях."
+    else:
+        names = ", ".join(MODEL_NAMES.get(m, m) for m in sig["model"])
+        text = (f"Результат зависит от модели: разница значима на 5% в {len(sig)} из {len(g)} ({names}), в остальных — нет. "
+                "Поэтому устойчивого дрейфа мы не нашли, но и утверждать, что его нет, нельзя.")
+    start, end = windows_cfg["drift"]
+    return ["## RQ4. Дрейф после отчёта", "",
+            f"Продолжает ли цена двигаться в сторону сюрприза в окне [+{start}; +{end}]: разница CAR "
+            "«верхняя − нижняя треть» (тест Уэлча) в разных моделях нормальной доходности.", "",
+            _md_table(pd.DataFrame(rows)), "", text, ""]
+
+
 SECTOR_NAMES = {"Technology": "Технологии", "Financials": "Финансы", "Health Care": "Здравоохранение",
                 "Consumer": "Потребительский", "Industrials": "Промышленность", "Energy": "Энергетика", "all": "все"}
 
@@ -712,13 +736,20 @@ def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None)
     src = t["surprise_source"].value_counts().to_dict()
     from .provenance import provenance_md
 
+    source_names = " / ".join({"alphavantage": "Alpha Vantage"}.get(s, s) for s in res["earnings_sources"])
+    drift_tests = gt
+    if rob is not None:   # с проверками этапа 4 есть и CAR отраслевой моделью
+        from .stats import group_tests
+
+        drift_tests = group_tests(rob["car_all"], res["groups"], ev)
+
     lines = ["# Earnings Analyzer — отчёт", "",
              *(provenance_md(res["provenance"]) if "provenance" in res else []),
              "Создан командой `python -m src.main report` со снимка `data/snapshot/`. Все числа ниже "
              "пересчитываются этой командой; руками не правятся.", "",
              "## Выборка", "",
              f"* Событий всего: {len(ev)}, в расчёте (status = ok): {int((ev['status'] == 'ok').sum())}.",
-             f"* Мера сюрприза: консенсус Alpha Vantage / yfinance — {src.get('consensus', 0)}, "
+             f"* Мера сюрприза: консенсус {source_names} — {src.get('consensus', 0)}, "
              f"SUE (нет годного консенсуса) — {src.get('sue', 0)}, нет ни того, ни другого — {src.get('none', 0)}.",
              f"* Рост прибыли: посчитан у {int((t['ni_growth_flag'] == 'ok').sum())}, база около нуля — "
              f"{int((t['ni_growth_flag'] == 'small_base').sum())}, нет квартала год назад в XBRL — "
@@ -732,6 +763,7 @@ def build_report(res: dict, cfg: Config, out_dir: Path, rob: dict | None = None)
              group_md(gt, "surprise_tercile", model), "",
              "![CAR по группам](figures/car_by_group.png)", "",
              *(wide_window_md(res["car_tests"], gt, model) if "car_tests" in res else []),
+             *drift_md(drift_tests, cfg.windows),
              "## CAR по факту beat / miss (EPS выше / ниже консенсуса)", "",
              group_md(gt, "beat_miss", model), "",
              *(consensus_md(res["consensus_accuracy"]) if "consensus_accuracy" in res else []),

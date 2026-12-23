@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from src.main import main
-from src.reporting import case_card, explain, paradox_events, rq5_share
+from src.reporting import case_card, drift_md, explain, paradox_events, rq5_share
 from tests.helpers_es import cfg_with
 from tests.test_snapshot_and_cli import project  # noqa: F401 — фикстура проекта на синтетике
 
@@ -104,3 +104,24 @@ def test_cli_case_on_snapshot(tmp_path, eid, capsys):
     md = (tmp_path / "output" / "cases" / f"{eid}.md").read_text(encoding="utf-8")
     assert "main [0; +1] | −7.69%" in md
     assert "EPS выше консенсуса на 7.9%" in md and "Числа отчёта падение не объясняют" in md
+
+
+def _drift_tests(p_by_model):
+    return pd.DataFrame([{"grouping": "surprise_tercile", "group": "high_minus_low", "model": m, "window": "drift",
+                          "n": 398, "mean": 0.01, "t_stat": 2.0, "p_t": p} for m, p in p_by_model.items()])
+
+
+@pytest.mark.parametrize("p_values, expected", [
+    ({"market_model": 0.23, "market_adjusted": 0.02}, "в 1 из 2 (market-adjusted (R − R_SPY)), в остальных — нет"),
+    ({"market_model": 0.23, "market_adjusted": 0.40}, "Ни в одной модели разница не значима"),
+    ({"market_model": 0.01, "market_adjusted": 0.02}, "значима на 5% во всех моделях"),
+])
+def test_drift_section_shows_every_model(p_values, expected):
+    """RQ4: если модели расходятся, отчёт говорит об этом, а не показывает только основную."""
+    md = "\n".join(drift_md(_drift_tests(p_values), {"drift": [2, 20]}))
+    assert expected in md and "[+2; +20]" in md
+    assert "market model (SPY)" in md and "market-adjusted (R − R_SPY)" in md
+
+
+def test_drift_section_empty_without_window():
+    assert drift_md(_drift_tests({"market_model": 0.2}).assign(window="main"), {"drift": [2, 20]}) == []

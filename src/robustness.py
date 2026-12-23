@@ -302,7 +302,7 @@ def _variants(cfg: Config) -> list[dict]:
 SAMPLE_NAMES = {
     "all": "все события",
     "consensus_only": "только события с консенсусом (без SUE)",
-    "alphavantage_only": "только консенсус Alpha Vantage (без 5 тикеров энергетики из yfinance)",
+    "alphavantage_only": "только консенсус Alpha Vantage (с 17.12.2026 это все события, совпадает с основным расчётом)",
     "time_confirmed_8k": "только время отчёта, подтверждённое 8-K",
     "sue_available": "SURP на тех же событиях, что SUE (есть EPS год назад)",
     "no_confounded": "без событий с другими новостями того же дня (analysis.case_notes)",
